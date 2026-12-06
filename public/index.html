@@ -123,6 +123,7 @@ td .act{display:flex;gap:4px;justify-content:flex-end}
 .modal{background:var(--surface);border:1px solid var(--line);border-radius:10px;width:100%;max-width:620px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
 .modal h2{font-size:21px;margin-bottom:14px}
 .modal.wide{max-width:1000px}
+.rh-sec{font-size:15px;margin:16px 0 8px}.modal .rh-sec:first-of-type{margin-top:4px}.f.w3{grid-column:span 3}
 .cp-opts{display:flex;flex-direction:column;gap:8px}.cp-op{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}.cp-op.on{border-color:var(--accent);background:var(--accent-soft)}.cp-op input[type=radio]{margin-top:3px}.cp-op small{color:var(--muted)}.cp-op span{flex:1;min-width:0}
 .form{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
 .f{display:flex;flex-direction:column;gap:4px;grid-column:span 3;min-width:0}
@@ -369,6 +370,11 @@ html,body,#print-root,#print-root *{-webkit-print-color-adjust:exact!important;p
         <a href="#pecas" data-v="pecas">Produtos</a>
         <a href="#entrada" data-v="entrada" id="nav-entrada">Entrada de mercadoria</a>
       </div></div>
+      <div class="navgrp" data-g="rh"><button type="button" class="grp-t" aria-expanded="true"><span>Pessoal</span><svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="grp-b">
+        <a href="#funcionarios" data-v="funcionarios">Funcionários</a>
+        <a href="#contracheques" data-v="contracheques">Contracheques</a>
+        <a href="#recibos" data-v="recibos">Recibos</a>
+      </div></div>
       <a href="#laudos" data-v="laudos" class="nav-solo">Laudos</a>
       <a href="#usuarios" data-v="usuarios" id="nav-users" hidden>Usuários</a>
       <a href="#config" data-v="config" id="nav-config" hidden>Configurações</a>
@@ -446,7 +452,7 @@ const mesLabel = ym=>{const [y,m]=ym.split('-');return MESES_L[+m-1]+' de '+y};
 function nice(v){if(v<=0)return 1;const p=10**Math.floor(Math.log10(v));const n=v/p;return (n<=1?1:n<=2?2:n<=2.5?2.5:n<=5?5:10)*p}
 
 // ---------- Estado ----------
-const S = {clientes:[],pecas:[],lancs:[],notas:[],os:[],laudos:[],categorias:[],orcamentos:[],dfe:[],dfefila:[],sys:[],config:{saldoInicial:0},ready:{c:0,p:0,l:0,n:0},db:null,noDb:false};
+const S = {clientes:[],pecas:[],lancs:[],notas:[],os:[],laudos:[],categorias:[],orcamentos:[],funcionarios:[],folhas:[],recibos:[],dfe:[],dfefila:[],sys:[],config:{saldoInicial:0},ready:{c:0,p:0,l:0,n:0},db:null,noDb:false};
 const UI = {view:'painel',mes:thisMonth,ano:+today.slice(0,4),lf:{mes:thisMonth,tipo:'',status:'',cat:'',q:''},cq:'',pq:'',pf:''};
 try{const s=JSON.parse(localStorage.getItem('dtruck-ui')||'{}');if(s.mes)UI.mes=s.mes;}catch(e){}
 const saveUI = ()=>{try{localStorage.setItem('dtruck-ui',JSON.stringify({mes:UI.mes}))}catch(e){}};
@@ -505,7 +511,7 @@ function lineChart(points){ // [{lbl,v,proj}]
 }
 
 // ---------- Views ----------
-const VIEWS = {painel:vPainel,lancamentos:vLancs,notas:vNotas,fluxo:vFluxo,dre:vDre,clientes:vClientes,pecas:vPecas,usuarios:vUsuarios,entrada:vEntrada,os:vOS,laudos:vLaudos,config:vConfig,orcamentos:vOrcamentos,pagar:()=>vContas('saida'),receber:()=>vContas('entrada')};
+const VIEWS = {painel:vPainel,lancamentos:vLancs,notas:vNotas,fluxo:vFluxo,dre:vDre,clientes:vClientes,pecas:vPecas,usuarios:vUsuarios,entrada:vEntrada,os:vOS,laudos:vLaudos,config:vConfig,orcamentos:vOrcamentos,funcionarios:()=>vFuncionarios(),contracheques:()=>vContracheques(),recibos:()=>vRecibos(),pagar:()=>vContas('saida'),receber:()=>vContas('entrada')};
 function render(){
   document.querySelectorAll('#menu a').forEach(a=>a.classList.toggle('on',a.dataset.v===UI.view));
   const m=$('#main');
@@ -2188,6 +2194,317 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
     case 'orc-newcli':UI.cliCb=id=>{if(UI.orc.edit){UI.orc.edit.clienteId=id;UI.orc.dirty=true;setTimeout(render,300)}};cliForm({});break;
   }});
 
+UI.rh={st:'ativos',q:'',comp:thisMonth,rt:''};
+// ---------- Pessoal: funcionários, contracheques e recibos (férias e rescisão) ----------
+const RH_VIEWS=['funcionarios','contracheques','recibos'];
+// Tabelas padrão de 2026 — conferir com a contabilidade e ajustar em "Tabelas de INSS/IRRF" quando mudarem
+const RH_TAB_PADRAO={ano:2026,salMin:1621,fgts:8,divisor:220,
+  inss:[[1621.00,7.5],[2902.84,9],[4354.27,12],[8475.55,14]],
+  irrf:[[2428.80,0,0],[2826.65,7.5,182.16],[3751.05,15,394.16],[4664.68,22.5,675.49],[0,27.5,908.73]],
+  dep:189.59,simplificado:607.20,red:{ate:5000,max:312.89,ate2:7350,a:978.62,b:0.133145}};
+function rhTab(){const t=S.folhas.find(f=>f.id==='tabelas');return t&&t.inss?{...RH_TAB_PADRAO,...t}:RH_TAB_PADRAO}
+function inssCalc(base,T=rhTab()){let ant=0,v=0;for(const [lim,al] of T.inss){if(base<=ant)break;v+=(Math.min(base,lim)-ant)*al/100;ant=lim}return r2(v)}
+function irrfCalc(bruto,inss,dep,T=rhTab(),outras=0){if(!(bruto>0))return{v:0,base:0,red:0};
+  const legal=bruto-inss-(dep||0)*T.dep-outras,simp=bruto-T.simplificado,base=Math.max(0,Math.min(legal,simp));
+  let imp=0;for(const [lim,al,ded] of T.irrf){if(!lim||base<=lim){imp=base*al/100-ded;break}}imp=Math.max(0,imp);
+  let red=0;if(T.red){if(bruto<=T.red.ate)red=Math.min(imp,T.red.max);else if(bruto<=T.red.ate2)red=Math.min(imp,Math.max(0,T.red.a-T.red.b*bruto))}
+  return{v:r2(Math.max(0,imp-red)),base:r2(base),red:r2(red),simpl:simp<legal}}
+const rhFunc=id=>S.funcionarios.find(f=>f.id===id);
+const rhAtivos=()=>S.funcionarios.filter(f=>f.status!=='desligado').sort((a,b)=>a.nome.localeCompare(b.nome,'pt'));
+const addMeses=(iso,n)=>{const [y,m,d]=iso.split('-').map(Number);const dt=new Date(y,m-1+n,1);const ult=new Date(dt.getFullYear(),dt.getMonth()+1,0).getDate();return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(Math.min(d,ult))}`};
+const diasEntre=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/864e5);
+function tempoCasa(adm,ate=today){if(!adm)return'';let m=(+ate.slice(0,4)-+adm.slice(0,4))*12+(+ate.slice(5,7)-+adm.slice(5,7));if(+ate.slice(8)<+adm.slice(8))m--;if(m<0)return'';const a=Math.floor(m/12),r=m%12;
+  return [a?a+(a>1?' anos':' ano'):'',r?r+(r>1?' meses':' mês'):''].filter(Boolean).join(' e ')||'menos de 1 mês'}
+function adicionais(f,T=rhTab()){return r2((+f.insal?T.salMin*(+f.insal)/100:0)+(f.peric?(+f.salario||0)*0.3:0))}
+// férias: períodos aquisitivos já gozados vêm dos recibos de férias
+function feriasSituacao(f,ate=today){if(!f||!f.admissao)return null;const gozados=new Set(S.recibos.filter(r=>r.tipo==='ferias'&&r.funcId===f.id).map(r=>r.aqIni));
+  if(f.feriasAte){let x=f.admissao;for(let k=0;k<40;k++){const fim=addDias(addMeses(x,12),-1);if(fim>f.feriasAte)break;gozados.add(x);x=addMeses(x,12)}}
+  let ini=f.admissao;for(let i=0;i<40;i++){const fim=addDias(addMeses(ini,12),-1);if(!gozados.has(ini)){const limite=addMeses(fim,12);
+    return{ini,fim,limite,completo:fim<ate,vencida:limite<ate,vencidos:(()=>{let n=0,x=ini;for(let k=0;k<5;k++){const ff=addDias(addMeses(x,12),-1);if(ff<ate&&!gozados.has(x))n++;x=addMeses(x,12)}return n})()}}ini=addMeses(ini,12)}return null}
+function avos(ini,fim){ // meses com 15 dias ou mais entre ini e fim (inclusive)
+  if(!ini||!fim||fim<ini)return 0;let n=0,x=ini;while(x<=fim&&n<13){const prox=addMeses(x,1),ultimo=addDias(prox,-1);const dias=diasEntre(x,ultimo<fim?ultimo:fim)+1;if(dias>=15)n++;x=prox}return Math.min(12,n)}
+
+// ----- Funcionários -----
+function vFuncionarios(){const f=UI.rh,ed=can('funcionarios','editar'),T=rhTab();
+  const L=S.funcionarios.filter(x=>(f.st==='todos'||(f.st==='desligados'?x.status==='desligado':x.status!=='desligado'))&&(!f.q||[x.nome,x.cargo,x.cpf,x.setor].join(' ').toLowerCase().includes(f.q.toLowerCase()))).sort((a,b)=>a.nome.localeCompare(b.nome,'pt'));
+  const at=rhAtivos(),folha=sum(at,x=>(+x.salario||0)+adicionais(x,T));
+  afterHooks.push(()=>{let t;const q=$('#rh-q');if(q)q.oninput=e=>{clearTimeout(t);t=setTimeout(()=>{f.q=e.target.value;$('#rh-tab').innerHTML=funcTabela()},180)}});
+  return `<div class="head"><div><h1>Funcionários</h1><p class="sub">Cadastro da equipe: dados pessoais, função, salário, admissão e férias.</p></div><div class="tools">${ed?'<button class="btn pri" data-act="fu-new">+ Novo funcionário</button>':''}</div></div>
+  <div class="kpis"><div class="kpi"><span class="lbl">Ativos</span><span class="val">${at.length}</span><span class="note">${S.funcionarios.length-at.length} desligado(s)</span></div>
+   <div class="kpi"><span class="lbl">Folha mensal (bruto)</span><span class="val">${fmt(folha)}</span><span class="note">salários e adicionais</span></div>
+   <div class="kpi"><span class="lbl">FGTS do mês (estimado)</span><span class="val">${fmt(folha*T.fgts/100)}</span><span class="note">${T.fgts}% sobre a folha</span></div>
+   <div class="kpi"><span class="lbl">Férias vencidas</span><span class="val ${at.some(x=>feriasSituacao(x)?.vencida)?'neg':''}">${at.filter(x=>feriasSituacao(x)?.vencida).length}</span><span class="note">${at.filter(x=>{const s=feriasSituacao(x);return s&&s.completo&&!s.vencida&&diasAte(s.limite)<=90}).length} vencem em até 90 dias</span></div></div>
+  <div class="seltab">${[['ativos','Ativos'],['desligados','Desligados'],['todos','Todos']].map(([k,l])=>`<button type="button" class="${f.st===k?'on':''}" data-act="fu-st" data-st="${k}">${l}</button>`).join('')}</div>
+  <div class="filters"><input type="search" id="rh-q" placeholder="Buscar nome, função ou CPF" value="${esc(f.q)}"></div>
+  <div id="rh-tab">${funcTabela()}</div>`}
+function funcTabela(){const f=UI.rh,ed=can('funcionarios','editar'),T=rhTab();
+  const L=S.funcionarios.filter(x=>(f.st==='todos'||(f.st==='desligados'?x.status==='desligado':x.status!=='desligado'))&&(!f.q||[x.nome,x.cargo,x.cpf,x.setor].join(' ').toLowerCase().includes(f.q.toLowerCase()))).sort((a,b)=>a.nome.localeCompare(b.nome,'pt'));
+  const fer=x=>{if(x.status==='desligado')return`<span class="hint">Desligado em ${fmtD(x.desligamento)}</span>`;const s=feriasSituacao(x);if(!s)return'—';
+    if(s.vencida)return`<span class="pill out">Vencida</span><div class="hint neg">limite era ${fmtD(s.limite)}</div>`;
+    if(s.completo)return`<span class="pill ${diasAte(s.limite)<=90?'pend':'info'}">A tirar</span><div class="hint">até ${fmtD(s.limite)}</div>`;
+    return`<span class="hint">Adquirindo até ${fmtD(s.fim)}</span>`};
+  return `<div class="tw"><table><thead><tr><th>Nome</th><th>Função</th><th>Admissão</th><th class="num">Salário</th><th>Férias</th><th></th></tr></thead><tbody>
+  ${L.length?L.map(x=>`<tr><td><b>${esc(x.nome)}</b>${x.cpf?`<div class="hint">CPF ${esc(fmtDoc(digits(x.cpf)))}</div>`:''}</td><td>${esc(x.cargo||'—')}${x.setor?`<div class="hint">${esc(x.setor)}</div>`:''}</td>
+    <td>${fmtD(x.admissao)}<div class="hint">${tempoCasa(x.admissao,x.status==='desligado'?x.desligamento:today)}</div></td><td class="num"><b>${fmt(x.salario)}</b>${adicionais(x,T)?`<div class="hint">+ ${fmt(adicionais(x,T))} adicionais</div>`:''}</td><td>${fer(x)}</td>
+    <td><div class="act"><button class="btn sm" data-act="fu-edit" data-id="${x.id}">${ed?'Editar':'Ver'}</button>${ed&&x.status!=='desligado'?`<button class="btn sm ghost" data-act="rc-novo" data-tipo="ferias" data-id="${x.id}">Férias</button><button class="btn sm ghost" data-act="rc-novo" data-tipo="rescisao" data-id="${x.id}">Rescisão</button>`:''}${ed?`<button class="btn sm ghost danger" data-act="fu-del" data-id="${x.id}">Excluir</button>`:''}</div></td></tr>`).join('')
+  :`<tr><td colspan="6" class="empty">${S.funcionarios.length?'Nenhum funcionário com esses filtros.':'Nenhum funcionário cadastrado. Clique em “+ Novo funcionário”.'}</td></tr>`}</tbody></table></div>`}
+function funcForm(x){const n=!x.id,T=rhTab(),ro=!can('funcionarios','editar'),d=ro?'disabled':'';
+  const i=(k,l,o={})=>`<div class="f ${o.w||''}"><label for="fu-${k}">${l}</label><input id="fu-${k}" name="${k}" ${d} type="${o.t||'text'}" ${o.t==='number'?'step="0.01" min="0" inputmode="decimal"':''} value="${esc(x[k]??o.v??'')}" ${o.req?'required':''} ${o.ph?`placeholder="${o.ph}"`:''}></div>`;
+  openModal(`<h2>${n?'Novo funcionário':esc(x.nome)}</h2>
+   <h3 class="rh-sec">Dados pessoais</h3><div class="form">
+    ${i('nome','Nome completo *',{w:'w4',req:1})}${i('nasc','Nascimento',{w:'w2',t:'date'})}
+    ${i('cpf','CPF',{w:'w2'})}${i('rg','RG',{w:'w2'})}${i('pis','PIS / NIS',{w:'w2'})}
+    ${i('ctps','CTPS (nº / série)',{w:'w2'})}${i('tel','Telefone',{w:'w2'})}${i('email','E-mail',{w:'w2',t:'email'})}
+    ${i('endereco','Endereço',{w:'w6'})}</div>
+   <h3 class="rh-sec">Contrato</h3><div class="form">
+    ${i('cargo','Função / cargo *',{w:'w2',req:1,ph:'Ex.: Mecânico'})}${i('setor','Setor',{w:'w2',ph:'Oficina, peças, adm.'})}${i('admissao','Admissão *',{w:'w2',t:'date',req:1})}
+    ${i('salario','Salário base (R$) *',{w:'w2',t:'number',req:1})}${i('jornada','Jornada',{w:'w2',v:'44h semanais'})}<div class="f w2"><label for="fu-divisor">Divisor de horas</label><input id="fu-divisor" name="divisor" type="number" min="1" step="1" ${d} value="${esc(x.divisor||T.divisor)}"></div>
+    <div class="f w2"><label for="fu-insal">Insalubridade</label><select id="fu-insal" name="insal" ${d}>${[['0','Não'],['10','Grau mínimo (10%)'],['20','Grau médio (20%)'],['40','Grau máximo (40%)']].map(([v,l])=>`<option value="${v}" ${String(x.insal||0)===v?'selected':''}>${l}</option>`).join('')}</select></div>
+    <div class="f w2"><label class="check" style="margin-top:22px"><input type="checkbox" name="peric" ${x.peric?'checked':''} ${d}> <span>Periculosidade (30%)</span></label></div>
+    ${i('depIR','Dependentes para IR',{w:'w2',t:'number',v:0})}
+    <div class="f w2"><label class="check" style="margin-top:22px"><input type="checkbox" name="vt" id="fu-vt" ${x.vt?'checked':''} ${d}> <span>Recebe vale-transporte</span></label></div>
+    ${i('vtValor','Custo mensal do VT (R$)',{w:'w2',t:'number'})}${i('adiant','Adiantamento quinzenal (% do salário)',{w:'w2',t:'number',v:0})}
+    <div class="f w2"><label for="fu-status">Situação</label><select id="fu-status" name="status" ${d}><option value="ativo">Ativo</option><option value="desligado" ${x.status==='desligado'?'selected':''}>Desligado</option></select></div>
+    ${i('desligamento','Data do desligamento',{w:'w2',t:'date'})}${i('feriasAte','Férias em dia até (fim do último período já gozado)',{w:'w4',t:'date'})}
+    <p class="hint f w6">Para quem já trabalhava antes do sistema: informe até onde as férias já foram tiradas. Os próximos períodos são controlados pelos recibos de férias.</p></div>
+   <h3 class="rh-sec">Pagamento</h3><div class="form">
+    ${i('banco','Banco',{w:'w2'})}${i('agencia','Agência',{w:'w1'})}${i('conta','Conta',{w:'w1'})}${i('pix','Chave Pix',{w:'w2'})}
+    <div class="f w6"><label for="fu-obs">Observações</label><textarea id="fu-obs" name="obs" ${d}>${esc(x.obs)}</textarea></div></div>
+   <div class="mfoot"><button type="button" class="btn" data-close>${ro?'Fechar':'Cancelar'}</button>${ro?'':`<button type="submit" class="btn pri">${n?'Cadastrar':'Salvar'}</button>`}</div>`,
+  async fd=>{if(ro)return true;const sal=r2(+String(fd.salario).replace(',','.'));
+    if(!fd.nome.trim()||!fd.cargo.trim()||!fd.admissao||!(sal>0)){toast('Preencha nome, função, admissão e salário.');return false}
+    if(fd.status==='desligado'&&!fd.desligamento){toast('Informe a data do desligamento.');return false}
+    const doc={...x,nome:fd.nome.trim(),nasc:fd.nasc,cpf:fd.cpf.trim(),rg:fd.rg.trim(),pis:fd.pis.trim(),ctps:fd.ctps.trim(),tel:fd.tel.trim(),email:fd.email.trim(),endereco:fd.endereco.trim(),
+      cargo:fd.cargo.trim(),setor:fd.setor.trim(),admissao:fd.admissao,salario:sal,jornada:fd.jornada.trim(),divisor:Math.max(1,parseInt(fd.divisor)||T.divisor),insal:+fd.insal||0,peric:!!fd.peric,
+      depIR:Math.max(0,parseInt(fd.depIR)||0),vt:!!fd.vt,vtValor:r2(+fd.vtValor||0),adiant:Math.min(100,Math.max(0,+fd.adiant||0)),status:fd.status,desligamento:fd.status==='desligado'?fd.desligamento:'',feriasAte:fd.feriasAte||'',
+      banco:fd.banco.trim(),agencia:fd.agencia.trim(),conta:fd.conta.trim(),pix:fd.pix.trim(),obs:fd.obs.trim(),criadoEm:x.criadoEm||Date.now()};delete doc.id;
+    const ref=x.id?S.db.doc('funcionarios/'+x.id):S.db.collection('funcionarios').doc();return guard(ref.set(doc),n?'Funcionário cadastrado':'Funcionário atualizado')},
+  f=>{f.classList.add('wide')})}
+
+// ----- Contracheques -----
+function diasDoMes(comp){const [y,m]=comp.split('-').map(Number);const n=new Date(y,m,0).getDate();let dom=0;for(let d=1;d<=n;d++)if(new Date(y,m-1,d).getDay()===0)dom++;return{n,dom,uteis:n-dom}}
+function chNovo(func,comp){const T=rhTab(),dm=diasDoMes(comp);let dias=30;const ini=comp+'-01',fim=comp+'-'+pad(dm.n);
+  if(func.admissao>ini&&func.admissao<=fim)dias=Math.min(30,dm.n-(+func.admissao.slice(8))+1);
+  return{comp,funcId:func.id,dias,faltas:0,dsrPerd:0,he50:0,he100:0,comissoes:0,uteis:dm.uteis,domFer:dm.dom,
+    adiant:r2((+func.salario||0)*(+func.adiant||0)/100),vt:!!func.vt,provs:[],descs:[],status:'aberto',criadoEm:Date.now()}}
+function chCalc(c,func=rhFunc(c.funcId)||c.func||{}){const T=rhTab(),sal=+func.salario||0,div=+func.divisor||T.divisor,hora=(sal+adicionais(func,T))/div,dia=sal/30;
+  const I=[],P=(cod,desc,ref,v)=>{if(v>0)I.push({cod,desc,ref,prov:r2(v),desc_:0})},D=(cod,desc,ref,v)=>{if(v>0)I.push({cod,desc,ref,prov:0,desc_:r2(v)})};
+  const dias=Math.max(0,Math.min(30,+c.dias||0));P('001','Salário base',dias+' dias',dia*dias);
+  if(+func.insal)P('010','Adicional de insalubridade',func.insal+'%',T.salMin*(+func.insal)/100*dias/30);
+  if(func.peric)P('011','Adicional de periculosidade','30%',sal*0.3*dias/30);
+  const he=r2((+c.he50||0)*hora*1.5+(+c.he100||0)*hora*2);
+  if(+c.he50)P('020','Horas extras 50%',c.he50+' h',(+c.he50)*hora*1.5);if(+c.he100)P('021','Horas extras 100%',c.he100+' h',(+c.he100)*hora*2);
+  if(he&&+c.uteis)P('022','DSR sobre horas extras',`${c.domFer}/${c.uteis}`,he/(+c.uteis)*(+c.domFer||0));
+  if(+c.comissoes)P('030','Comissões / prêmios','',+c.comissoes);
+  (c.provs||[]).forEach(p=>P('040',p.desc||'Outros proventos','',+p.valor));
+  const faltas=r2((+c.faltas||0)*dia),dsr=r2((+c.dsrPerd||0)*dia);
+  if(faltas)D('050','Faltas',c.faltas+' dias',faltas);if(dsr)D('051','DSR perdido por faltas',c.dsrPerd+' dias',dsr);
+  const bruto=r2(sum(I,x=>x.prov)),base=r2(Math.max(0,bruto-faltas-dsr));
+  const inss=inssCalc(base,T);D('100','INSS',base?(r2(inss/base*100)).toFixed(2).replace('.',',')+'%':'',inss);
+  const ir=irrfCalc(base,inss,+func.depIR||0,T);D('110','IRRF',ir.v?'':'',ir.v);
+  const vt=c.vt&&func.vt?r2(Math.min(sal*0.06*dias/30,+func.vtValor||sal*0.06)):0;if(vt)D('120','Vale-transporte','6%',vt);
+  if(+c.adiant)D('130','Adiantamento salarial','',+c.adiant);
+  (c.descs||[]).forEach(p=>D('140',p.desc||'Outros descontos','',+p.valor));
+  const prov=r2(sum(I,x=>x.prov)),desc=r2(sum(I,x=>x.desc_));
+  return{itens:I,prov,desc,liq:r2(prov-desc),baseInss:base,baseFgts:base,fgts:r2(base*T.fgts/100),baseIr:ir.base,inss,ir:ir.v,sal}}
+function vContracheques(){const f=UI.rh,ed=can('contracheques','editar');
+  const L=S.folhas.filter(x=>x.comp===f.comp).map(x=>({x,fu:rhFunc(x.funcId)||x.func||{},c:chCalc(x)})).sort((a,b)=>String(a.fu.nome).localeCompare(String(b.fu.nome),'pt'));
+  const faltam=rhAtivos().filter(fu=>fu.admissao<=f.comp+'-31'&&!S.folhas.some(x=>x.comp===f.comp&&x.funcId===fu.id));
+  const lanc=L.filter(r=>r.x.lancId).length;
+  afterHooks.push(()=>{const m=$('#ch-comp');if(m)m.onchange=e=>{if(e.target.value){f.comp=e.target.value;render()}}});
+  const [y,mm]=f.comp.split('-');
+  return `<div class="head"><div><h1>Contracheques</h1><p class="sub">Folha de ${MESES_L[+mm-1]} de ${y}. INSS, IRRF e FGTS calculados pelas tabelas cadastradas.</p></div>
+   <div class="tools"><button class="btn" data-act="rh-tab">Tabelas de INSS/IRRF</button>${L.length?'<button class="btn" data-act="ch-print-all">Imprimir todos</button>':''}${ed&&faltam.length?`<button class="btn pri" data-act="ch-gerar">Gerar contracheques (${faltam.length})</button>`:''}</div></div>
+  <div class="filters"><input type="month" id="ch-comp" value="${f.comp}" aria-label="Competência"></div>
+  <div class="kpis"><div class="kpi"><span class="lbl">Proventos</span><span class="val">${fmt(sum(L,r=>r.c.prov))}</span><span class="note">${L.length} contracheque(s)</span></div>
+   <div class="kpi"><span class="lbl">Descontos</span><span class="val neg">${fmt(sum(L,r=>r.c.desc))}</span><span class="note">INSS ${fmt(sum(L,r=>r.c.inss))} · IRRF ${fmt(sum(L,r=>r.c.ir))}</span></div>
+   <div class="kpi"><span class="lbl">Líquido a pagar</span><span class="val">${fmt(sum(L,r=>r.c.liq))}</span><span class="note">${lanc?lanc+' lançado(s) no contas a pagar':'ainda não lançado'}</span></div>
+   <div class="kpi"><span class="lbl">FGTS (${rhTab().fgts}%)</span><span class="val">${fmt(sum(L,r=>r.c.fgts))}</span><span class="note">guia vence dia 20</span></div></div>
+  ${ed&&L.some(r=>!r.x.lancId)?`<div class="banner"><span>Depois de conferir, lance os líquidos e o FGTS no <b>Contas a pagar</b>.</span><button class="btn sm pri" data-act="ch-lancar">Lançar no Contas a pagar</button></div>`:''}
+  <div class="tw"><table><thead><tr><th>Funcionário</th><th class="num">Proventos</th><th class="num">Descontos</th><th class="num">Líquido</th><th>Situação</th><th></th></tr></thead><tbody>
+  ${L.length?L.map(({x,fu,c})=>`<tr><td><b>${esc(fu.nome||'—')}</b><div class="hint">${esc(fu.cargo||'')}</div></td><td class="num">${fmt(c.prov)}</td><td class="num neg">${fmt(c.desc)}</td><td class="num"><b>${fmt(c.liq)}</b></td>
+    <td>${x.lancId?'<span class="pill in">Lançado</span>':'<span class="pill">Em aberto</span>'}</td>
+    <td><div class="act"><button class="btn sm" data-act="ch-edit" data-id="${x.id}">${ed&&!x.lancId?'Editar':'Ver'}</button><button class="btn sm ghost" data-act="ch-print" data-id="${x.id}">Imprimir</button>${ed?`<button class="btn sm ghost danger" data-act="ch-del" data-id="${x.id}">Excluir</button>`:''}</div></td></tr>`).join('')
+  :`<tr><td colspan="6" class="empty">${rhAtivos().length?'Nenhum contracheque neste mês. Clique em “Gerar contracheques”.':'Cadastre os funcionários na aba Funcionários para gerar os contracheques.'}</td></tr>`}</tbody></table></div>`}
+function chForm(x){const fu=rhFunc(x.funcId)||x.func||{},ro=!can('contracheques','editar')||!!x.lancId,d=ro?'disabled':'',c=JSON.parse(JSON.stringify(x));c.provs=c.provs||[];c.descs=c.descs||[];
+  const n=(k,l,step='0.01')=>`<div class="f w1"><label>${l}</label><input data-ch="${k}" type="number" min="0" step="${step}" value="${esc(c[k]??0)}" ${d}></div>`;
+  const extras=()=>[['provs','Outros proventos'],['descs','Outros descontos']].map(([k,l])=>`<div class="f w3"><label>${l}</label>${c[k].map((p,i)=>`<div style="display:flex;gap:6px;margin-bottom:6px"><input data-chx="${k}.${i}.desc" placeholder="Descrição" value="${esc(p.desc)}" ${d} style="flex:2;min-width:0"><input data-chx="${k}.${i}.valor" type="number" step="0.01" min="0" placeholder="R$" value="${esc(p.valor)}" ${d} style="flex:1;min-width:0">${ro?'':`<button type="button" class="btn sm ghost" data-chdel="${k}.${i}">×</button>`}</div>`).join('')}${ro?'':`<button type="button" class="btn sm" data-chadd="${k}">+ Adicionar</button>`}</div>`).join('');
+  const prev=()=>{const r=chCalc(c,fu);return `<div class="tw"><table><thead><tr><th>Cód.</th><th>Descrição</th><th>Ref.</th><th class="num">Proventos</th><th class="num">Descontos</th></tr></thead><tbody>${r.itens.map(i=>`<tr><td>${i.cod}</td><td>${esc(i.desc)}</td><td>${esc(i.ref)}</td><td class="num">${i.prov?fmt(i.prov):''}</td><td class="num neg">${i.desc_?fmt(i.desc_):''}</td></tr>`).join('')}
+    <tr><td colspan="3"><b>Totais</b></td><td class="num"><b>${fmt(r.prov)}</b></td><td class="num neg"><b>${fmt(r.desc)}</b></td></tr></tbody></table></div>
+    <p style="margin:8px 0 0;display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between"><span class="hint">Base INSS ${fmt(r.baseInss)} · Base IRRF ${fmt(r.baseIr)} · FGTS ${fmt(r.fgts)}</span><b style="font-size:17px">Líquido ${fmt(r.liq)}</b></p>`};
+  openModal(`<h2>Contracheque · ${esc(fu.nome||'')}</h2><p class="hint" style="margin-top:-8px">${esc(fu.cargo||'')} · ${MESES_L[+c.comp.slice(5)-1]} de ${c.comp.slice(0,4)} · salário ${fmt(fu.salario)}${x.lancId?' · <b>já lançado no contas a pagar</b>':''}</p>
+   <div class="form">${n('dias','Dias trabalhados','1')}${n('faltas','Faltas (dias)','1')}${n('dsrPerd','DSR perdidos','1')}${n('he50','Horas extras 50%','0.5')}${n('he100','Horas extras 100%','0.5')}${n('comissoes','Comissões (R$)')}
+    ${n('adiant','Adiantamento (R$)')}${n('uteis','Dias úteis','1')}${n('domFer','Domingos e feriados','1')}<div class="f w3"><label class="check" style="margin-top:22px"><input type="checkbox" data-ch="vt" ${c.vt?'checked':''} ${d||(!fu.vt?'disabled':'')}> <span>Descontar vale-transporte (6%)</span></label></div>
+    <div id="ch-extras" style="display:contents">${extras()}</div></div>
+   <div id="ch-prev" style="margin-top:12px">${prev()}</div>
+   <div class="mfoot"><button type="button" class="btn" data-close>${ro?'Fechar':'Cancelar'}</button>${ro?'':'<button type="submit" class="btn pri">Salvar</button>'}</div>`,
+  async()=>{if(ro)return true;const doc={...c};delete doc.id;doc.func={nome:fu.nome,cargo:fu.cargo,cpf:fu.cpf,pis:fu.pis,admissao:fu.admissao,salario:fu.salario,insal:fu.insal,peric:fu.peric,depIR:fu.depIR,vt:fu.vt,vtValor:fu.vtValor,divisor:fu.divisor};
+    return guard(S.db.doc('folhas/'+x.id).set(doc),'Contracheque salvo')},
+  f=>{f.classList.add('wide');const upd=()=>{$('#ch-prev').innerHTML=prev()};
+    const ligar=()=>{f.querySelectorAll('[data-chx]').forEach(i=>i.oninput=()=>{const [k,ix,campo]=i.dataset.chx.split('.');c[k][ix][campo]=campo==='valor'?(+i.value||0):i.value;upd()});
+      f.querySelectorAll('[data-chdel]').forEach(b=>b.onclick=()=>{const [k,ix]=b.dataset.chdel.split('.');c[k].splice(+ix,1);$('#ch-extras').innerHTML=extras();ligar();upd()});
+      f.querySelectorAll('[data-chadd]').forEach(b=>b.onclick=()=>{c[b.dataset.chadd].push({desc:'',valor:''});$('#ch-extras').innerHTML=extras();ligar()})};
+    f.querySelectorAll('[data-ch]').forEach(i=>i.oninput=i.onchange=()=>{c[i.dataset.ch]=i.type==='checkbox'?i.checked:(+i.value||0);upd()});ligar()})}
+function chHtml(x){const fu=rhFunc(x.funcId)||x.func||{},r=chCalc(x,fu),[y,m]=x.comp.split('-');
+  return `<h1 class="pr-title">RECIBO DE PAGAMENTO DE SALÁRIO</h1><p class="pr-sub">Competência ${MESES_L[+m-1]} de ${y}</p>
+  <div class="pr-row"><div class="pr-box" style="flex:2"><h4>Funcionário</h4><b>${esc(fu.nome)}</b><br>${esc(fu.cargo||'')}${fu.cpf?' · CPF '+esc(fmtDoc(digits(fu.cpf))):''}${fu.pis?' · PIS '+esc(fu.pis):''}</div>
+   <div class="pr-box"><h4>Admissão</h4>${fmtD(fu.admissao)}<br>Salário base ${fmt(fu.salario)}</div></div>
+  <table class="pr-t"><thead><tr><th style="width:50px">Cód.</th><th>Descrição</th><th style="width:80px">Referência</th><th class="r" style="width:110px">Vencimentos</th><th class="r" style="width:110px">Descontos</th></tr></thead><tbody>
+   ${r.itens.map(i=>`<tr><td>${i.cod}</td><td>${esc(i.desc)}</td><td>${esc(i.ref)}</td><td class="r">${i.prov?fmt(i.prov):''}</td><td class="r">${i.desc_?fmt(i.desc_):''}</td></tr>`).join('')}
+   <tr><td colspan="3"><b>Totais</b></td><td class="r"><b>${fmt(r.prov)}</b></td><td class="r"><b>${fmt(r.desc)}</b></td></tr></tbody></table>
+  <table class="pr-tot"><tr class="b"><td>Valor líquido</td><td class="r">${fmt(r.liq)}</td></tr></table>
+  <table class="pr-id" style="margin-top:10px"><tr><th>Salário base</th><td>${fmt(fu.salario)}</td><th>Base INSS</th><td>${fmt(r.baseInss)}</td><th>Base FGTS</th><td>${fmt(r.baseFgts)}</td></tr><tr><th>FGTS do mês</th><td>${fmt(r.fgts)}</td><th>Base IRRF</th><td>${fmt(r.baseIr)}</td><th>Dependentes IR</th><td>${+fu.depIR||0}</td></tr></table>
+  <p style="margin-top:22px">Declaro ter recebido a importância líquida discriminada neste recibo.</p>
+  <div class="pr-sign"><div><span></span>Data: ____/____/______</div><div><span></span>${esc(fu.nome)}</div></div>`}
+function chImprimir(lista){if(!lista.length)return;UI.pdfNome='Contracheques '+lista[0].comp;imprimir('folha',lista.map((x,i)=>(i?`<div style="break-before:page"></div>${cabecalhoDtruck()}`:'')+chHtml(x)).join(''))}
+function quintoDiaUtil(comp){let [y,m]=comp.split('-').map(Number);m++;if(m>12){m=1;y++}let n=0,d=0;while(n<5){d++;const w=new Date(y,m-1,d).getDay();if(w!==0)n++}return `${y}-${pad(m)}-${pad(d)}`}
+function chLancar(){const f=UI.rh,L=S.folhas.filter(x=>x.comp===f.comp&&!x.lancId);if(!L.length)return;const c=L.map(x=>({x,fu:rhFunc(x.funcId)||x.func||{},r:chCalc(x)}));
+  const venc=quintoDiaUtil(f.comp),[y,m]=f.comp.split('-');let ny=+y,nm=+m+1;if(nm>12){nm=1;ny++}const vf=`${ny}-${pad(nm)}-20`;
+  openModal(`<h2>Lançar folha no Contas a pagar</h2><p>${c.length} salário(s) líquido(s), total <b>${fmt(sum(c,z=>z.r.liq))}</b>.</p>
+   <div class="form"><div class="f w2"><label for="cl-v">Vencimento dos salários</label><input id="cl-v" type="date" name="v" value="${venc}"></div><div class="f w2"><label for="cl-f">Forma</label><select id="cl-f" name="f">${FORMAS.map(x=>`<option ${x==='PIX'?'selected':''}>${x}</option>`).join('')}</select></div>
+    <div class="f w2"><label class="check" style="margin-top:22px"><input type="checkbox" name="fgts" checked> <span>Lançar guia do FGTS (${fmt(sum(c,z=>z.r.fgts))}) para ${fmtD(vf)}</span></label></div></div>
+   <p class="hint">O vencimento padrão é o 5º dia útil do mês seguinte. INSS e IRRF retidos são recolhidos pela contabilidade na guia DCTFWeb, junto com a parte da empresa.</p>
+   <div class="mfoot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn pri">Lançar</button></div>`,
+  async d=>guard((async()=>{for(const z of c){const ref=S.db.collection('lancamentos').doc();
+      await ref.set({tipo:'saida',descricao:`Salário ${MESES_L[+m-1]}/${y} · ${z.fu.nome}`,data:d.v||venc,categoria:'salarios',valor:z.r.liq,forma:d.f,documento:'Folha '+f.comp,obs:'',pago:false,dataPagamento:'',clienteId:'',fornecedor:z.fu.nome,pecaId:'',qtd:0,criadoEm:Date.now(),folhaId:z.x.id});
+      await S.db.doc('folhas/'+z.x.id).update({lancId:ref.id})}
+    if(d.fgts){const v=r2(sum(c,z=>z.r.fgts));if(v>0)await S.db.collection('lancamentos').doc().set({tipo:'saida',descricao:`FGTS ${MESES_L[+m-1]}/${y}`,data:vf,categoria:'salarios',valor:v,forma:'Boleto',documento:'FGTS Digital '+f.comp,obs:'',pago:false,dataPagamento:'',clienteId:'',fornecedor:'FGTS Digital',pecaId:'',qtd:0,criadoEm:Date.now(),folhaId:'fgts-'+f.comp})}})(),'Folha lançada no contas a pagar'))}
+function rhTabelas(){const T=JSON.parse(JSON.stringify(rhTab())),ed=can('contracheques','editar'),d=ed?'':'disabled';
+  const num=(n,v,s='0.01')=>`<input data-tb="${n}" type="number" step="${s}" min="0" value="${v}" ${d} style="width:100%">`;
+  openModal(`<h2>Tabelas de INSS e IRRF</h2><p class="hint" style="margin-top:-6px">Valores usados nos contracheques e recibos. Vêm preenchidos com as tabelas de ${RH_TAB_PADRAO.ano}; confira com a contabilidade e atualize quando o governo mudar.</p>
+   <div class="form"><div class="f w2"><label>Salário mínimo</label>${num('salMin',T.salMin)}</div><div class="f w2"><label>FGTS (%)</label>${num('fgts',T.fgts)}</div><div class="f w2"><label>Divisor de horas padrão</label>${num('divisor',T.divisor,'1')}</div></div>
+   <div class="two" style="gap:16px;margin-top:12px"><div><h3 class="rh-sec">INSS (progressivo)</h3><table><thead><tr><th>Até (R$)</th><th>Alíquota %</th></tr></thead><tbody>${T.inss.map((f,i)=>`<tr><td>${num('inss.'+i+'.0',f[0])}</td><td>${num('inss.'+i+'.1',f[1])}</td></tr>`).join('')}</tbody></table></div>
+    <div><h3 class="rh-sec">IRRF (mensal)</h3><table><thead><tr><th>Base até (R$)</th><th>%</th><th>Dedução (R$)</th></tr></thead><tbody>${T.irrf.map((f,i)=>`<tr><td>${i===T.irrf.length-1?'acima':num('irrf.'+i+'.0',f[0])}</td><td>${num('irrf.'+i+'.1',f[1])}</td><td>${num('irrf.'+i+'.2',f[2])}</td></tr>`).join('')}</tbody></table></div></div>
+   <div class="form" style="margin-top:12px"><div class="f w2"><label>Dedução por dependente</label>${num('dep',T.dep)}</div><div class="f w2"><label>Desconto simplificado</label>${num('simplificado',T.simplificado)}</div><div class="f w2"><label>Isenção total até (renda)</label>${num('red.ate',T.red.ate)}</div>
+    <div class="f w2"><label>Redução máxima (R$)</label>${num('red.max',T.red.max)}</div><div class="f w2"><label>Redução parcial até (renda)</label>${num('red.ate2',T.red.ate2)}</div><div class="f w2"><label>Redução parcial: A − B × renda</label><div style="display:flex;gap:6px">${num('red.a',T.red.a)}${num('red.b',T.red.b,'0.000001')}</div></div></div>
+   <div class="mfoot">${ed?'<button type="button" class="btn ghost" id="tb-padrao">Voltar ao padrão</button>':''}<button type="button" class="btn" data-close>${ed?'Cancelar':'Fechar'}</button>${ed?'<button type="submit" class="btn pri">Salvar tabelas</button>':''}</div>`,
+  async(_,f)=>{if(!ed)return true;f.querySelectorAll('[data-tb]').forEach(i=>{const k=i.dataset.tb.split('.');let o=T;for(let j=0;j<k.length-1;j++)o=o[k[j]];o[k[k.length-1]]=+i.value||0});
+    T.irrf[T.irrf.length-1][0]=0;delete T.id;return guard(S.db.doc('folhas/tabelas').set(T),'Tabelas salvas')},
+  f=>{f.classList.add('wide');const b=$('#tb-padrao');if(b)b.onclick=()=>confirmBox('Voltar ao padrão',`Restaurar as tabelas padrão de ${RH_TAB_PADRAO.ano}?`,'Restaurar',async()=>{await guard(S.db.doc('folhas/tabelas').set(RH_TAB_PADRAO),'Tabelas restauradas')})})}
+
+// ----- Recibos: férias e rescisão -----
+const RESC_TIPOS={sem_justa:'Dispensa sem justa causa',pedido:'Pedido de demissão',justa:'Dispensa por justa causa',acordo:'Acordo entre as partes (art. 484-A)',experiencia:'Término do contrato de experiência'};
+function feriasDireito(faltas){faltas=+faltas||0;return faltas<=5?30:faltas<=14?24:faltas<=23?18:faltas<=32?12:0}
+function reciboCalc(r){const T=rhTab(),fu=rhFunc(r.funcId)||r.func||{},sal=+fu.salario||0,rem=r2(sal+adicionais(fu,T)+(+r.medias||0)),dia=rem/30,I=[],P=(d,ref,v,trib)=>{if(v>0)I.push({desc:d,ref,prov:r2(v),desc_:0,trib})},D=(d,ref,v)=>{if(v>0)I.push({desc:d,ref,prov:0,desc_:r2(v)})};
+  let info=[];
+  if(r.tipo==='ferias'){const dir=feriasDireito(r.faltas),dg=Math.min(+r.dias||0,dir),ab=Math.min(+r.abono||0,Math.floor(dir/3));
+    const fer=dia*dg,ter=fer/3;P('Férias',dg+' dias',fer,1);P('1/3 constitucional de férias','',ter,1);
+    if(ab){P('Abono pecuniário',ab+' dias',dia*ab,0);P('1/3 sobre abono pecuniário','',dia*ab/3,0)}
+    const base=r2(fer+ter),inss=inssCalc(base,T);D('INSS sobre férias','',inss);const ir=irrfCalc(base,inss,+fu.depIR||0,T);D('IRRF sobre férias','',ir.v);
+    if(+r.outrosDesc)D(r.outrosDescTxt||'Outros descontos','',+r.outrosDesc);
+    info=[['Direito (dias)',dir],['Remuneração considerada',fmt(rem)],['Base INSS / IRRF',fmt(base)],['FGTS sobre férias (depósito)',fmt(base*T.fgts/100)]]}
+  else{const t=r.resc,fim=r.data,anos=Math.floor(Math.max(0,diasEntre(fu.admissao||fim,fim))/365.25);
+    const avDias=t==='sem_justa'||t==='acordo'?Math.min(90,30+3*anos):30;
+    const avInd=(t==='sem_justa'&&r.aviso==='indenizado')||(t==='acordo'&&r.aviso==='indenizado');
+    const projecao=avInd?(t==='acordo'?Math.floor(avDias/2):avDias):0,fimProj=addDias(fim,projecao);
+    const saldoDias=+r.saldoDias||0,saldo=sal/30*saldoDias+(adicionais(fu,T)/30*saldoDias);P('Saldo de salário',saldoDias+' dias',saldo,1);
+    if(avInd){const d=t==='acordo'?Math.floor(avDias/2):avDias;P('Aviso prévio indenizado'+(t==='acordo'?' (metade)':''),d+' dias',dia*d,2)}
+    const ano=fim.slice(0,4)+'-01-01',ini13=fu.admissao>ano?fu.admissao:ano,av13=t==='justa'?0:(r.avos13!=null&&r.avos13!==''?+r.avos13:avos(ini13,fimProj));
+    const d13=rem/12*av13;P('13º salário proporcional',av13+'/12',d13,3);
+    const venc=+r.vencidos||0;if(venc){P('Férias vencidas',venc>1?venc+' períodos':'30 dias',rem*venc,0);P('1/3 sobre férias vencidas','',rem*venc/3,0)}
+    const s=feriasSituacao(fu,fimProj),avF=t==='justa'?0:(r.avosFer!=null&&r.avosFer!==''?+r.avosFer:(s?avos(addMeses(s.ini,12*(venc||0)),fimProj):0));
+    if(avF){P('Férias proporcionais',avF+'/12',rem/12*avF,0);P('1/3 sobre férias proporcionais','',rem/12*avF/3,0)}
+    const bSal=r2(saldo),inssS=inssCalc(bSal,T),bi13=r2(d13),inss13=inssCalc(bi13,T);D('INSS sobre saldo de salário','',inssS);D('INSS sobre 13º','',inss13);
+    D('IRRF sobre saldo de salário','',irrfCalc(bSal,inssS,+fu.depIR||0,T).v);D('IRRF sobre 13º','',irrfCalc(bi13,inss13,+fu.depIR||0,T).v);
+    if(t==='pedido'&&r.aviso==='descontado')D('Aviso prévio não cumprido','30 dias',rem);
+    if(+r.adiant13)D('Adiantamento de 13º já pago','',+r.adiant13);if(+r.outrosDesc)D(r.outrosDescTxt||'Outros descontos','',+r.outrosDesc);
+    const fgtsMes=r2((saldo+(avInd?dia*(t==='acordo'?Math.floor(avDias/2):avDias):0)+d13)*T.fgts/100),multaP=t==='sem_justa'?40:t==='acordo'?20:0;
+    info=[['Tempo de casa',tempoCasa(fu.admissao,fim)],['Aviso prévio',t==='sem_justa'||t==='acordo'?`${avDias} dias (${r.aviso==='indenizado'?'indenizado':'trabalhado'})`:t==='pedido'?(r.aviso==='descontado'?'não cumprido (descontado)':'cumprido ou dispensado'):'não se aplica'],
+      ['FGTS do mês da rescisão (depósito)',fmt(fgtsMes)],...(multaP?[[`Multa do FGTS (${multaP}%) — guia à parte`,+r.saldoFgts?fmt((+r.saldoFgts+fgtsMes)*multaP/100):'informe o saldo do FGTS']]:[]),
+      ['Pagamento até',fmtD(addDias(fim,10))]]}
+  const prov=r2(sum(I,x=>x.prov)),desc=r2(sum(I,x=>x.desc_));return{itens:I,prov,desc,liq:r2(prov-desc),info,rem}}
+function vRecibos(){const f=UI.rh,ed=can('recibos','editar');
+  const L=S.recibos.filter(r=>!f.rt||r.tipo===f.rt).sort((a,b)=>String(b.data||'').localeCompare(String(a.data||'')));
+  return `<div class="head"><div><h1>Recibos</h1><p class="sub">Recibos de férias e de rescisão calculados a partir do cadastro do funcionário.</p></div>
+   <div class="tools">${ed?'<button class="btn" data-act="rc-novo" data-tipo="ferias">+ Recibo de férias</button><button class="btn pri" data-act="rc-novo" data-tipo="rescisao">+ Recibo de rescisão</button>':''}</div></div>
+  <div class="seltab">${[['','Todos'],['ferias','Férias'],['rescisao','Rescisão']].map(([k,l])=>`<button type="button" class="${f.rt===k?'on':''}" data-act="rc-tipo" data-t="${k}">${l}</button>`).join('')}</div>
+  <div class="tw"><table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th class="num">Líquido</th><th>Situação</th><th></th></tr></thead><tbody>
+  ${L.length?L.map(r=>{const fu=rhFunc(r.funcId)||r.func||{},c=reciboCalc(r);return `<tr><td>${fmtD(r.data)}</td><td><b>${esc(fu.nome||'—')}</b><div class="hint">${esc(fu.cargo||'')}</div></td>
+    <td>${r.tipo==='ferias'?`Férias<div class="hint">${fmtD(r.inicio)} a ${fmtD(addDias(r.inicio,(+r.dias||0)-1))}</div>`:`Rescisão<div class="hint">${esc(RESC_TIPOS[r.resc]||'')}</div>`}</td><td class="num"><b>${fmt(c.liq)}</b></td>
+    <td>${r.lancId?'<span class="pill in">Lançado</span>':'<span class="pill">Em aberto</span>'}</td>
+    <td><div class="act"><button class="btn sm" data-act="rc-edit" data-id="${r.id}">${ed&&!r.lancId?'Editar':'Ver'}</button><button class="btn sm ghost" data-act="rc-print" data-id="${r.id}">Imprimir</button>${ed&&!r.lancId?`<button class="btn sm ghost" data-act="rc-lancar" data-id="${r.id}">Lançar</button>`:''}${ed?`<button class="btn sm ghost danger" data-act="rc-del" data-id="${r.id}">Excluir</button>`:''}</div></td></tr>`}).join('')
+  :`<tr><td colspan="6" class="empty">Nenhum recibo ainda.</td></tr>`}</tbody></table></div>`}
+function reciboNovo(tipo,funcId){const fu=funcId?rhFunc(funcId):rhAtivos()[0];if(!fu){toast('Cadastre um funcionário ativo primeiro.');return}
+  const s=feriasSituacao(fu);
+  const r=tipo==='ferias'?{tipo,funcId:fu.id,data:today,inicio:addDias(today,30),dias:30,abono:0,faltas:0,medias:0,aqIni:s?s.ini:fu.admissao}
+    :{tipo,funcId:fu.id,data:today,resc:'sem_justa',aviso:'indenizado',saldoDias:+today.slice(8),vencidos:s?s.vencidos:0,avos13:'',avosFer:'',medias:0,adiant13:0,saldoFgts:0,desligar:true};
+  reciboForm(r)}
+function reciboForm(r0){const r=JSON.parse(JSON.stringify(r0)),ro=!can('recibos','editar')||!!r.lancId,d=ro?'disabled':'',F=r.tipo==='ferias';
+  const funcs=(r.id?S.funcionarios:rhAtivos()).filter(x=>x.status!=='desligado'||x.id===r.funcId);
+  const inp=(k,l,t='number',w='w2',ex='')=>`<div class="f ${w}"><label>${l}</label><input data-rc="${k}" type="${t}" ${t==='number'?'step="0.01" min="0"':''} value="${esc(r[k]??'')}" ${d} ${ex}></div>`;
+  const campos=()=>{const fu=rhFunc(r.funcId)||r.func||{},s=feriasSituacao(fu);
+    return F?`${inp('inicio','Início do gozo','date')}${inp('dias','Dias de gozo','number','w1','step="1"')}${inp('abono','Abono (dias vendidos)','number','w1','step="1"')}${inp('data','Data do pagamento','date')}
+      <div class="f w2"><label>Período aquisitivo</label><select data-rc="aqIni" ${d}>${(()=>{const o=[];if(fu.admissao){let x=fu.admissao;for(let i=0;i<12&&x<=today;i++){o.push(x);x=addMeses(x,12)}}return o.map(x=>`<option value="${x}" ${r.aqIni===x?'selected':''}>${fmtD(x)} a ${fmtD(addDias(addMeses(x,12),-1))}</option>`).join('')})()}</select></div>
+      ${inp('faltas','Faltas no período','number','w1','step="1"')}${inp('medias','Médias variáveis (R$/mês)','number','w1')}${inp('outrosDesc','Outros descontos (R$)')}${inp('outrosDescTxt','Descrição do desconto','text','w2')}
+      <p class="hint f w6">Pagamento até 2 dias antes do início (${r.inicio?fmtD(addDias(r.inicio,-2)):'—'}). Retorno em ${r.inicio?fmtD(addDias(r.inicio,+r.dias||0)):'—'}. O abono pode ser de até 1/3 dos dias de direito.</p>`
+    :`<div class="f w4"><label>Tipo de rescisão</label><select data-rc="resc" ${d}>${Object.entries(RESC_TIPOS).map(([k,l])=>`<option value="${k}" ${r.resc===k?'selected':''}>${l}</option>`).join('')}</select></div>${inp('data','Último dia trabalhado','date')}
+      ${r.resc==='sem_justa'||r.resc==='acordo'?`<div class="f w2"><label>Aviso prévio</label><select data-rc="aviso" ${d}><option value="indenizado" ${r.aviso==='indenizado'?'selected':''}>Indenizado</option><option value="trabalhado" ${r.aviso==='trabalhado'?'selected':''}>Trabalhado</option></select></div>`
+       :r.resc==='pedido'?`<div class="f w2"><label>Aviso prévio</label><select data-rc="aviso" ${d}><option value="cumprido" ${r.aviso!=='descontado'?'selected':''}>Cumprido ou dispensado</option><option value="descontado" ${r.aviso==='descontado'?'selected':''}>Não cumprido (descontar)</option></select></div>`:''}
+      ${inp('saldoDias','Dias de saldo de salário','number','w1','step="1"')}${inp('vencidos','Férias vencidas (períodos)','number','w1','step="1"')}${inp('avos13','13º (avos) — vazio = automático','number','w2','step="1" placeholder="auto"')}${inp('avosFer','Férias prop. (avos) — vazio = auto','number','w2','step="1" placeholder="auto"')}
+      ${inp('medias','Médias variáveis (R$/mês)')}${inp('adiant13','13º já adiantado (R$)')}${inp('saldoFgts','Saldo do FGTS (para a multa)')}${inp('outrosDesc','Outros descontos (R$)')}${inp('outrosDescTxt','Descrição do desconto','text','w4')}
+      ${r.id?'':`<div class="f w6"><label class="check"><input type="checkbox" data-rc="desligar" ${r.desligar?'checked':''} ${d}> <span>Marcar ${esc(fu.nome||'o funcionário')} como desligado nesta data ao salvar</span></label></div>`}
+      ${s&&s.vencidos?`<p class="hint f w6">Pelo cadastro há ${s.vencidos} período(s) de férias completo(s) sem recibo de férias.</p>`:''}`};
+  const prev=()=>{const c=reciboCalc(r);return `<div class="tw"><table><thead><tr><th>Verba</th><th>Ref.</th><th class="num">Proventos</th><th class="num">Descontos</th></tr></thead><tbody>${c.itens.map(i=>`<tr><td>${esc(i.desc)}</td><td>${esc(i.ref)}</td><td class="num">${i.prov?fmt(i.prov):''}</td><td class="num neg">${i.desc_?fmt(i.desc_):''}</td></tr>`).join('')}
+    <tr><td colspan="2"><b>Totais</b></td><td class="num"><b>${fmt(c.prov)}</b></td><td class="num neg"><b>${fmt(c.desc)}</b></td></tr></tbody></table></div>
+    <p style="margin:8px 0 0;display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between"><span class="hint">${c.info.map(([a,b])=>`${esc(a)}: <b>${esc(b)}</b>`).join(' · ')}</span><b style="font-size:17px">Líquido ${fmt(c.liq)}</b></p>`};
+  openModal(`<h2>${F?'Recibo de férias':'Recibo de rescisão'}</h2>
+   <div class="form"><div class="f w6"><label>Funcionário</label><select data-rc="funcId" ${d||(r.id?'disabled':'')}>${funcs.map(x=>`<option value="${x.id}" ${x.id===r.funcId?'selected':''}>${esc(x.nome)} · ${esc(x.cargo||'')} · ${fmt(x.salario)}</option>`).join('')}</select></div>
+    <div id="rc-campos" style="display:contents">${campos()}</div></div>
+   <div id="rc-prev" style="margin-top:12px">${prev()}</div>
+   <p class="hint" style="margin-top:8px">${F?'Confira os valores com a contabilidade antes de pagar.':'Este recibo não substitui o TRCT nem os envios ao eSocial e FGTS Digital, que são feitos pela contabilidade. Confira os valores com ela antes de pagar.'}</p>
+   <div class="mfoot"><button type="button" class="btn" data-close>${ro?'Fechar':'Cancelar'}</button>${ro?'':'<button type="submit" class="btn pri">Salvar</button>'}</div>`,
+  async()=>{if(ro)return true;const fu=rhFunc(r.funcId);if(!fu){toast('Escolha o funcionário.');return false}
+    if(F&&(!r.inicio||!(+r.dias>0))){toast('Informe o início e os dias de férias.');return false}if(!F&&!r.data){toast('Informe o último dia trabalhado.');return false}
+    const doc={...r,func:{nome:fu.nome,cargo:fu.cargo,cpf:fu.cpf,pis:fu.pis,admissao:fu.admissao,salario:fu.salario,insal:fu.insal,peric:fu.peric,depIR:fu.depIR},criadoEm:r.criadoEm||Date.now()};delete doc.id;delete doc.desligar;
+    const ref=r.id?S.db.doc('recibos/'+r.id):S.db.collection('recibos').doc();
+    return guard((async()=>{await ref.set(doc);if(!F&&!r.id&&r.desligar)await S.db.doc('funcionarios/'+fu.id).update({status:'desligado',desligamento:r.data})})(),'Recibo salvo')},
+  f=>{f.classList.add('wide');const upd=()=>{$('#rc-prev').innerHTML=prev()};
+    const ligar=()=>f.querySelectorAll('[data-rc]').forEach(i=>i.oninput=i.onchange=e=>{const k=i.dataset.rc;r[k]=i.type==='checkbox'?i.checked:i.type==='number'?(i.value===''?'':+i.value):i.value;
+      if(k==='funcId'||k==='resc'||(k==='data'&&!F)||k==='inicio'){if(k==='funcId'){const s=feriasSituacao(rhFunc(r.funcId));if(F)r.aqIni=s?s.ini:'';else r.vencidos=s?s.vencidos:0}if(k==='resc')r.aviso=r.resc==='pedido'?'cumprido':'indenizado';if(k==='data'&&!F)r.saldoDias=+r.data.slice(8);if(e.type==='change'||k!=='data'){$('#rc-campos').innerHTML=campos();ligar()}}upd()});ligar()})}
+function reciboHtml(r){const fu=rhFunc(r.funcId)||r.func||{},c=reciboCalc(r),F=r.tipo==='ferias';
+  const cab=`<div class="pr-row"><div class="pr-box" style="flex:2"><h4>Funcionário</h4><b>${esc(fu.nome)}</b><br>${esc(fu.cargo||'')}${fu.cpf?' · CPF '+esc(fmtDoc(digits(fu.cpf))):''}${fu.pis?' · PIS '+esc(fu.pis):''}</div><div class="pr-box"><h4>Admissão</h4>${fmtD(fu.admissao)}<br>Salário ${fmt(fu.salario)}</div></div>`;
+  const tab=`<table class="pr-t"><thead><tr><th>Verba</th><th style="width:100px">Referência</th><th class="r" style="width:110px">Proventos</th><th class="r" style="width:110px">Descontos</th></tr></thead><tbody>${c.itens.map(i=>`<tr><td>${esc(i.desc)}</td><td>${esc(i.ref)}</td><td class="r">${i.prov?fmt(i.prov):''}</td><td class="r">${i.desc_?fmt(i.desc_):''}</td></tr>`).join('')}<tr><td colspan="2"><b>Totais</b></td><td class="r"><b>${fmt(c.prov)}</b></td><td class="r"><b>${fmt(c.desc)}</b></td></tr></tbody></table>
+   <table class="pr-tot"><tr class="b"><td>Valor líquido</td><td class="r">${fmt(c.liq)}</td></tr></table>`;
+  if(F){const fim=addDias(r.inicio,(+r.dias||0)-1);
+    return `<h1 class="pr-title">RECIBO DE FÉRIAS</h1><p class="pr-sub">Gozo de ${fmtD(r.inicio)} a ${fmtD(fim)} · retorno em ${fmtD(addDias(r.inicio,+r.dias||0))}</p>${cab}
+    <table class="pr-id"><tr><th>Período aquisitivo</th><td>${fmtD(r.aqIni)} a ${fmtD(addDias(addMeses(r.aqIni,12),-1))}</td><th>Dias de gozo</th><td>${+r.dias||0}${+r.abono?` + ${r.abono} de abono`:''}</td></tr></table>${tab}
+    <p style="margin-top:18px">Recebi da DTRUCK COMERCIO DE PEÇAS LTDA a importância líquida de <b>${fmt(c.liq)}</b>, referente às minhas férias acima discriminadas, conforme o art. 145 da CLT.</p>
+    <div class="pr-sign"><div><span></span>Brasília, ${fmtD(r.data)}</div><div><span></span>${esc(fu.nome)}</div></div>`}
+  return `<h1 class="pr-title">RECIBO DE QUITAÇÃO DE VERBAS RESCISÓRIAS</h1><p class="pr-sub">${esc(RESC_TIPOS[r.resc]||'')} · afastamento em ${fmtD(r.data)}</p>${cab}
+   <table class="pr-id">${c.info.map(([a,b],i)=>i%2?'':`<tr><th>${esc(a)}</th><td>${esc(b)}</td>${c.info[i+1]?`<th>${esc(c.info[i+1][0])}</th><td>${esc(c.info[i+1][1])}</td>`:'<th></th><td></td>'}</tr>`).join('')}</table>${tab}
+   <p style="margin-top:18px">Recebi da DTRUCK COMERCIO DE PEÇAS LTDA a importância líquida de <b>${fmt(c.liq)}</b>, referente às verbas rescisórias acima discriminadas.</p>
+   <p class="hint" style="font-size:8pt">Documento de conferência interna. Não substitui o Termo de Rescisão do Contrato de Trabalho (TRCT) nem as informações enviadas ao eSocial.</p>
+   <div class="pr-sign"><div><span></span>DTRUCK COMERCIO DE PEÇAS LTDA</div><div><span></span>${esc(fu.nome)}</div></div>`}
+function reciboLancar(r){const fu=rhFunc(r.funcId)||r.func||{},c=reciboCalc(r),F=r.tipo==='ferias',venc=F?addDias(r.inicio,-2):addDias(r.data,10);
+  confirmBox('Lançar no Contas a pagar',`Lançar <b>${fmt(c.liq)}</b> (${F?'férias':'rescisão'} de ${esc(fu.nome)}) com vencimento em ${fmtD(venc)}?`,'Lançar',async()=>{const ref=S.db.collection('lancamentos').doc();
+    await guard((async()=>{await ref.set({tipo:'saida',descricao:`${F?'Férias':'Rescisão'} · ${fu.nome}`,data:venc,categoria:'salarios',valor:c.liq,forma:'PIX',documento:F?'Recibo de férias':'Recibo de rescisão',obs:'',pago:false,dataPagamento:'',clienteId:'',fornecedor:fu.nome,pecaId:'',qtd:0,criadoEm:Date.now(),folhaId:'rec-'+r.id});
+      await S.db.doc('recibos/'+r.id).update({lancId:ref.id})})(),'Lançado no contas a pagar')})}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
+  if(!/^(fu-|ch-|rc-|rh-)/.test(a))return;const f=UI.rh;
+  switch(a){
+    case 'fu-new':return funcForm({status:'ativo',insal:0,depIR:0,adiant:0});
+    case 'fu-edit':return funcForm(JSON.parse(JSON.stringify(rhFunc(id))));
+    case 'fu-st':f.st=b.dataset.st;return render();
+    case 'fu-del':{const x=rhFunc(id);const tem=S.folhas.some(z=>z.funcId===id)||S.recibos.some(z=>z.funcId===id);
+      return confirmBox('Excluir funcionário',`Excluir o cadastro de <b>${esc(x.nome)}</b>?${tem?' Os contracheques e recibos dele continuam guardados.':''} Para quem saiu da empresa, prefira marcar como <b>desligado</b>.`,'Excluir',async()=>{await guard(S.db.doc('funcionarios/'+id).delete(),'Funcionário excluído')})}
+    case 'ch-gerar':{const fs=rhAtivos().filter(fu=>fu.admissao<=f.comp+'-31'&&!S.folhas.some(x=>x.comp===f.comp&&x.funcId===fu.id));
+      return guard((async()=>{for(const fu of fs){const c=chNovo(fu,f.comp);c.func={nome:fu.nome,cargo:fu.cargo,cpf:fu.cpf,pis:fu.pis,admissao:fu.admissao,salario:fu.salario,insal:fu.insal,peric:fu.peric,depIR:fu.depIR,vt:fu.vt,vtValor:fu.vtValor,divisor:fu.divisor};await S.db.doc(`folhas/${f.comp}_${fu.id}`).set(c)}})(),`${fs.length} contracheque(s) gerado(s)`)}
+    case 'ch-edit':{const x=S.folhas.find(z=>z.id===id);return chForm(x)}
+    case 'ch-print':return chImprimir([S.folhas.find(z=>z.id===id)]);
+    case 'ch-print-all':return chImprimir(S.folhas.filter(x=>x.comp===f.comp).sort((a,b)=>String((rhFunc(a.funcId)||a.func||{}).nome).localeCompare(String((rhFunc(b.funcId)||b.func||{}).nome),'pt')));
+    case 'ch-del':{const x=S.folhas.find(z=>z.id===id),fu=rhFunc(x.funcId)||x.func||{},l=x.lancId&&S.lancs.find(z=>z.id===x.lancId);
+      if(l&&l.pago)return toast('Este salário já foi pago no contas a pagar. Estorne o pagamento antes de excluir.');
+      return confirmBox('Excluir contracheque',`Excluir o contracheque de ${esc(fu.nome)}?${l?' A conta a pagar ligada a ele também será apagada.':''}`,'Excluir',async()=>{await guard((async()=>{if(l)await S.db.doc('lancamentos/'+l.id).delete();await S.db.doc('folhas/'+id).delete()})(),'Contracheque excluído')})}
+    case 'ch-lancar':return chLancar();
+    case 'rh-tab':return rhTabelas();
+    case 'rc-tipo':f.rt=b.dataset.t;return render();
+    case 'rc-novo':return reciboNovo(b.dataset.tipo,id);
+    case 'rc-edit':return reciboForm(S.recibos.find(z=>z.id===id));
+    case 'rc-print':{const r=S.recibos.find(z=>z.id===id),fu=rhFunc(r.funcId)||r.func||{};UI.pdfNome=(r.tipo==='ferias'?'Recibo de férias ':'Recibo de rescisão ')+(fu.nome||'');return imprimir('recibo',reciboHtml(r))}
+    case 'rc-lancar':return reciboLancar(S.recibos.find(z=>z.id===id));
+    case 'rc-del':{const r=S.recibos.find(z=>z.id===id),l=r.lancId&&S.lancs.find(z=>z.id===r.lancId);if(l&&l.pago)return toast('Este recibo já foi pago no contas a pagar. Estorne o pagamento antes de excluir.');
+      return confirmBox('Excluir recibo',`Excluir este recibo?${l?' A conta a pagar ligada a ele também será apagada.':''}`,'Excluir',async()=>{await guard((async()=>{if(l)await S.db.doc('lancamentos/'+l.id).delete();await S.db.doc('recibos/'+id).delete()})(),'Recibo excluído')})}
+  }});
 // ---------- Login, senha e usuários ----------
 function genPass(){const a='abcdefghjkmnpqrstuvwxyz',A='ABCDEFGHJKLMNPQRSTUVWXYZ',d='23456789';const r=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
   const pick=s=>s[r(s.length)];let p=pick(A)+pick(a)+pick(a)+pick(a)+'-'+pick(d)+pick(d)+pick(d)+pick(d)+'-'+pick(A)+pick(a)+pick(a)+pick(a);return p}
@@ -2231,10 +2548,10 @@ function myPassword(){
   async d=>{if(d.password!==d.password2){toast('As senhas não são iguais.');return false}
     try{await DtruckAPI.changePassword(d.current,d.password);toast('Senha alterada');}catch(e){toast(e.message||'Não foi possível alterar a senha.');return false}});
 }
-const MODS=[['painel','Painel',1],['orcamentos','Orçamentos'],['pagar','Contas a pagar'],['receber','Contas a receber'],['os','Ordens de serviço'],['lancamentos','Entradas e saídas'],['notas','Importar notas'],['fluxo','Fluxo de caixa',1],['dre','DRE',1],['clientes','Clientes'],['pecas','Produtos'],['entrada','Entrada de mercadoria'],['laudos','Laudos']];
+const MODS=[['painel','Painel',1],['orcamentos','Orçamentos'],['pagar','Contas a pagar'],['receber','Contas a receber'],['os','Ordens de serviço'],['lancamentos','Entradas e saídas'],['notas','Importar notas'],['fluxo','Fluxo de caixa',1],['dre','DRE',1],['clientes','Clientes'],['pecas','Produtos'],['entrada','Entrada de mercadoria'],['laudos','Laudos'],['rh','Pessoal (funcionários, contracheques e recibos)']];
 const PRESETS={tudo:Object.fromEntries(MODS.map(([k,,v])=>[k,v?'ver':'editar'])),consulta:Object.fromEntries(MODS.map(([k])=>[k,'ver'])),
   estoque:{pecas:'editar',entrada:'editar',notas:'ver'},financeiro:{painel:'ver',orcamentos:'editar',pagar:'editar',receber:'editar',os:'ver',lancamentos:'editar',fluxo:'ver',dre:'ver',clientes:'ver'},oficina:{orcamentos:'editar',os:'editar',laudos:'editar',clientes:'editar',pecas:'ver'}};
-function can(mod,lvl='ver'){const me=DtruckAPI.me&&DtruckAPI.me();if(!me)return false;if(me.role==='admin')return true;if(mod==='usuarios'||mod==='config')return false;const P=me.perms||{};
+function can(mod,lvl='ver'){const me=DtruckAPI.me&&DtruckAPI.me();if(!me)return false;if(me.role==='admin')return true;if(mod==='usuarios'||mod==='config')return false;const P=me.perms||{};if(['funcionarios','contracheques','recibos'].includes(mod))mod='rh';
   if(mod==='painel'&&lvl==='editar')return P.lancamentos==='editar';
   const v=P[mod];if(mod==='notas'&&P.entrada==='editar')return true;return lvl==='editar'?v==='editar':!!v}
 function resumoPerms(u){if(u.role==='admin')return '<span class="pill in">Administrador</span>';const p=u.perms||{};
@@ -2334,7 +2651,7 @@ document.addEventListener('change',e=>{if(e.target.id==='pm'&&e.target.value){UI
 
 // ---------- Rotas ----------
 const EDIT_ACTS=['new-lanc','edit-lanc','del-lanc','pay','unpay','ct-batch','new-conta','new-cli','edit-cli','del-cli','new-peca','edit-peca','del-peca','imp-run','imp-undo','ent-dar','saldo-ini','clear-ex'];
-function primeiraTela(){return ['painel','orcamentos','pagar','receber','os','lancamentos','entrada','pecas','clientes','laudos','notas','fluxo','dre'].find(v=>can(v))||'painel'}
+function primeiraTela(){return ['painel','orcamentos','pagar','receber','os','lancamentos','entrada','pecas','clientes','laudos','notas','fluxo','dre','funcionarios'].find(v=>can(v))||'painel'}
 function aplicarPermissoes(){document.querySelectorAll('#menu a[data-v]').forEach(a=>{a.hidden=!can(a.dataset.v)});
   document.querySelectorAll('#menu .navgrp').forEach(g=>{g.hidden=![...g.querySelectorAll('a[data-v]')].some(a=>!a.hidden)})}
 // grupos do menu que abrem e fecham (lembra a escolha neste navegador)
@@ -2372,7 +2689,7 @@ new MutationObserver(()=>{if(pendingRender&&!$('#ov')){pendingRender=false;rende
   const map=d=>({id:d.id,...d.data()});
   const sub=(col,key,flag)=>db.collection(col).onSnapshot(s=>{S[key]=s.docs.map(map);S.ready[flag]=1;if(S.ready.c&&S.ready.p&&S.ready.l)clearTimeout(to);rerender()},err=>{console.error(err);S.ready[flag]=1;rerender()});
   sub('clientes','clientes','c');sub('pecas','pecas','p');sub('lancamentos','lancs','l');sub('notas','notas','n');
-  for(const [col,key] of [['dfe','dfe'],['dfefila','dfefila'],['sys','sys'],['os','os'],['laudos','laudos'],['orcamentos','orcamentos']])db.collection(col).onSnapshot(s=>{S[key]=s.docs.map(map);rerender()},()=>{});
+  for(const [col,key] of [['dfe','dfe'],['dfefila','dfefila'],['sys','sys'],['os','os'],['laudos','laudos'],['orcamentos','orcamentos'],['funcionarios','funcionarios'],['folhas','folhas'],['recibos','recibos']])db.collection(col).onSnapshot(s=>{S[key]=s.docs.map(map);rerender()},()=>{});
   db.collection('categorias').onSnapshot(s=>{S.categorias=s.docs.map(map);rebuildCats();rerender()},()=>{});
   db.doc('config/geral').onSnapshot(s=>{S.config=s.exists?s.data():{saldoInicial:0};rerender()},()=>{});
 })();

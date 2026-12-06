@@ -6,21 +6,21 @@
 //   DFE_TOKEN      token do robô que consulta a Receita (GitHub Actions); sem ele as rotas /api/robo ficam desligadas
 // Binding D1: DB
 
-const COLLECTIONS = new Set(['clientes', 'pecas', 'lancamentos', 'notas', 'config', 'dfe', 'dfefila', 'sys', 'os', 'laudos', 'laudofotos', 'categorias', 'orcamentos']);
+const COLLECTIONS = new Set(['clientes', 'pecas', 'lancamentos', 'notas', 'config', 'dfe', 'dfefila', 'sys', 'os', 'laudos', 'laudofotos', 'categorias', 'orcamentos', 'funcionarios', 'folhas', 'recibos']);
 const FORA_DO_SYNC = new Set(['dfexml', 'laudofotos']);   // grandes: baixados só quando abertos
 const ADMIN_ONLY = new Set(['config']);
 const ROBOT_ONLY = new Set(['dfe', 'sys']);          // só o robô da Receita grava aqui
 const CHAVE_RE = /^\d{44}$/;
 const ROLES = new Set(['admin', 'usuario', 'operador', 'leitura']);
 // Módulos do sistema e o que cada nível libera. Nível: '' (sem acesso), 'ver' ou 'editar'.
-const MODULOS = ['painel', 'orcamentos', 'pagar', 'receber', 'os', 'lancamentos', 'notas', 'fluxo', 'dre', 'clientes', 'pecas', 'entrada', 'laudos'];
+const MODULOS = ['painel', 'orcamentos', 'pagar', 'receber', 'os', 'lancamentos', 'notas', 'fluxo', 'dre', 'clientes', 'pecas', 'entrada', 'laudos', 'rh'];
 const SO_VER = new Set(['painel', 'fluxo', 'dre']);
 function permsDe(u) {
   if (u.role === 'admin') return Object.fromEntries(MODULOS.map(m => [m, SO_VER.has(m) ? 'ver' : 'editar']));
   let p = null; try { p = u.perms ? JSON.parse(u.perms) : null; } catch { p = null; }
   if (!p) {           // perfis antigos
     const lvl = u.role === 'leitura' ? 'ver' : 'editar';
-    p = Object.fromEntries(MODULOS.map(m => [m, SO_VER.has(m) ? 'ver' : lvl]));
+    p = Object.fromEntries(MODULOS.map(m => [m, m === 'rh' ? '' : SO_VER.has(m) ? 'ver' : lvl]));   // dados de pessoal só com liberação explícita
   }
   return Object.fromEntries(MODULOS.map(m => [m, ['ver', 'editar'].includes(p[m]) ? (SO_VER.has(m) ? 'ver' : p[m]) : '']));
 }
@@ -39,6 +39,7 @@ function colecoesVisiveis(me) {
   if (pode(me, 'orcamentos')) c.add('orcamentos');
   if (pode(me, 'os')) c.add('os');
   if (pode(me, 'laudos')) c.add('laudos');
+  if (pode(me, 'rh')) { c.add('funcionarios'); c.add('folhas'); c.add('recibos'); }
   if (pode(me, 'notas', 'entrada')) c.add('notas');
   if (pode(me, 'entrada')) { c.add('dfe'); c.add('dfefila'); c.add('sys'); }
   return c;
@@ -50,6 +51,7 @@ function podeGravar(me, col, dados) {
     case 'clientes': return editaAlgum(me, 'clientes', 'notas', 'entrada', 'os', 'laudos', 'orcamentos');
     case 'pecas': return editaAlgum(me, 'pecas', 'notas', 'entrada', 'lancamentos', 'os', 'orcamentos');
     case 'orcamentos': return editaAlgum(me, 'orcamentos');
+    case 'funcionarios': case 'folhas': case 'recibos': return editaAlgum(me, 'rh');
     case 'os': return editaAlgum(me, 'os');
     case 'categorias': return editaAlgum(me, 'lancamentos', 'pagar', 'receber');
     case 'laudos': case 'laudofotos': return editaAlgum(me, 'laudos');
@@ -60,6 +62,8 @@ function podeGravar(me, col, dados) {
       // a OS fatura gerando contas a receber ligadas a ela
       if (editaAlgum(me, 'os') && dados.every(d => !d || (d.osId && d.tipo === 'entrada'))) return true;
       if (editaAlgum(me, 'orcamentos') && dados.every(d => !d || (d.orcId && d.tipo === 'entrada'))) return true;
+      // a folha (contracheques e recibos) lança salários no contas a pagar
+      if (editaAlgum(me, 'rh') && dados.every(d => !d || (d.folhaId && d.tipo === 'saida'))) return true;
       return dados.every(d => !d || (d.tipo === 'saida' ? me.perms.pagar === 'editar' : d.tipo === 'entrada' ? me.perms.receber === 'editar' : false));
     default: return false;
   }
