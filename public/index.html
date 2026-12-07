@@ -1969,10 +1969,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
 // ---------- Configurações: numeração de documentos e livro de controle ----------
 UI.cfg={num:null,tipo:'',q:'',mes:''};
 async function cfgCarregar(){try{UI.cfg.num=(await DtruckAPI.numeracao())}catch(e){UI.cfg.num={tipos:[],ano:new Date().getFullYear()};toast(e.message||'Não consegui carregar a numeração.')}if(UI.view==='config')render()}
-const numFmt=(t,n,ano)=>[t.prefixo,t.com_ano?String(ano):'',String(n).padStart(+t.digitos||1,'0')].filter(Boolean).join('-');
+const numFmt=(t,n,ano)=>t.formato==='barra'?(t.prefixo?t.prefixo+' ':'')+String(n).padStart(+t.digitos||1,'0')+(t.com_ano?'/'+ano:''):[t.prefixo,t.com_ano?String(ano):'',String(n).padStart(+t.digitos||1,'0')].filter(Boolean).join('-');
 function livro(){const R=[];
   S.os.forEach(o=>R.push({tipo:'os',tl:'Ordem de serviço',numero:o.numero,data:String(o.entrada||'').slice(0,10),cliente:o.clienteNome,placa:o.veiculo&&o.veiculo.placa,sit:OS_L[o.status]?.l||'',sitc:OS_L[o.status]?.c||'info',valor:osTot(o).total,id:o.id}));
-  S.orcamentos.forEach(o=>R.push({tipo:'orcamento',tl:'Orçamento',numero:o.numero,data:o.emissao,cliente:orcCliNome(o),placa:o.veiculo&&o.veiculo.placa,sit:orcVencido(o)?'Vencido':(ORC_L[o.status]?.l||''),sitc:orcVencido(o)?'late':(ORC_L[o.status]?.c||'info'),valor:orcTot(o).total,id:o.id}));
+  S.orcamentos.forEach(o=>R.push({tipo:'orcamento',tl:'Orçamento',numero:o.numero,data:o.emissao,cliente:orcCliNome(o),placa:o.veiculo&&o.veiculo.placa,sit:orcVencido(o)?'Vencido':(ORC_L[orcStatus(o)]?.l||''),sitc:orcVencido(o)?'late':(ORC_L[orcStatus(o)]?.c||'info'),valor:orcTot(o).total,id:o.id}));
   S.laudos.forEach(l=>R.push({tipo:'laudo',tl:'Laudo técnico',numero:l.numero,data:l.data,cliente:l.clienteNome,placa:l.veiculo&&l.veiculo.placa,sit:l.assunto||'',sitc:'',valor:null,id:l.id}));
   return R.filter(r=>r.numero)}
 function livroTabela(){const f=UI.cfg,q=f.q.trim().toLowerCase();
@@ -1988,16 +1988,17 @@ function vConfig(){
   const N=UI.cfg.num,f=UI.cfg;
   afterHooks.push(()=>{let t;const q=$('#lv-q');q.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{f.q=q.value;$('#lv-tab').innerHTML=livroTabela()},200)};
     $('#lv-tipo').onchange=e=>{f.tipo=e.target.value;$('#lv-tab').innerHTML=livroTabela()};$('#lv-mes').onchange=e=>{f.mes=e.target.value;$('#lv-tab').innerHTML=livroTabela()};
-    document.querySelectorAll('[data-numf]').forEach(el=>el.addEventListener('input',()=>{UI.cfg.dirty=true;const tp=el.dataset.tipo,row=document.querySelectorAll(`[data-tipo="${tp}"]`),c={};row.forEach(x=>{c[x.dataset.numf]=x.type==='checkbox'?x.checked:x.value});
-      $('#num-ex-'+tp).textContent=numFmt({prefixo:String(c.prefixo||'').toUpperCase().replace(/[^A-Z0-9]/g,''),com_ano:c.com_ano,digitos:c.digitos},Math.max(1,+c.proximo||1),N.ano)}))});
+    document.querySelectorAll('[data-numf]').forEach(el=>['input','change'].forEach(ev=>el.addEventListener(ev,()=>{UI.cfg.dirty=true;const tp=el.dataset.tipo,row=document.querySelectorAll(`[data-tipo="${tp}"]`),c={};row.forEach(x=>{c[x.dataset.numf]=x.type==='checkbox'?x.checked:x.value});
+      $('#num-ex-'+tp).textContent=numFmt({prefixo:String(c.prefixo||'').toUpperCase().replace(/[^A-Z0-9]/g,''),com_ano:c.com_ano,digitos:c.digitos,formato:c.formato},Math.max(1,+c.proximo||1),N.ano)})))});
   return `<div class="head"><div><h1>Configurações</h1><p class="sub">Numeração automática dos documentos e livro de controle de tudo o que foi emitido.</p></div></div>
   <div class="panel" style="margin-bottom:16px"><h2>Numeração dos documentos</h2>
     <p class="hint" style="margin:0 0 12px">O número é dado pelo sistema na hora de salvar, em sequência e sem repetir, mesmo com duas pessoas salvando ao mesmo tempo. Para continuar uma numeração que vocês já usavam fora do sistema, ajuste o <b>próximo número</b>.</p>
-    <div class="tw"><table><thead><tr><th>Documento</th><th>Prefixo</th><th style="text-align:center">Incluir ano</th><th>Dígitos</th><th style="text-align:center">Recomeça todo ano</th><th>Próximo número</th><th>Próximo sairá como</th><th>Último emitido</th><th></th></tr></thead><tbody>
+    <div class="tw"><table><thead><tr><th>Documento</th><th>Prefixo</th><th style="text-align:center">Incluir ano</th><th>Dígitos</th><th>Formato</th><th style="text-align:center">Recomeça todo ano</th><th>Próximo número</th><th>Próximo sairá como</th><th>Último emitido</th><th></th></tr></thead><tbody>
     ${N.tipos.map(t=>`<tr><td><b>${esc(t.nome)}</b></td>
       <td><input data-numf="prefixo" data-tipo="${t.tipo}" value="${esc(t.prefixo)}" maxlength="8" style="width:90px;text-transform:uppercase" placeholder="ex.: OS" aria-label="Prefixo"></td>
       <td style="text-align:center"><input type="checkbox" data-numf="com_ano" data-tipo="${t.tipo}" ${t.com_ano?'checked':''} aria-label="Incluir ano"></td>
-      <td><select data-numf="digitos" data-tipo="${t.tipo}" aria-label="Dígitos">${[2,3,4,5,6].map(d=>`<option ${+t.digitos===d?'selected':''}>${d}</option>`).join('')}</select></td>
+      <td><select data-numf="digitos" data-tipo="${t.tipo}" aria-label="Dígitos">${[1,2,3,4,5,6].map(d=>`<option ${+t.digitos===d?'selected':''}>${d}</option>`).join('')}</select></td>
+      <td><select data-numf="formato" data-tipo="${t.tipo}" aria-label="Formato"><option value="hifen" ${t.formato!=='barra'?'selected':''}>ANO-0001</option><option value="barra" ${t.formato==='barra'?'selected':''}>0001/ANO</option></select></td>
       <td style="text-align:center"><input type="checkbox" data-numf="reinicia_ano" data-tipo="${t.tipo}" ${t.reinicia_ano?'checked':''} aria-label="Recomeça todo ano"></td>
       <td><input type="number" min="1" data-numf="proximo" data-tipo="${t.tipo}" value="${t.proximoEfetivo}" style="width:100px" aria-label="Próximo número"></td>
       <td><b id="num-ex-${t.tipo}" style="font-family:var(--f-mono)">${esc(t.exemplo)}</b></td><td>${t.ultimo?`<b>${esc(t.ultimo)}</b><div class="hint">${t.ultimo_em?new Date(t.ultimo_em).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):''}</div>`:'<span class="muted">nenhum</span>'}</td>
@@ -2020,19 +2021,26 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
 
 
 // ---------- Orçamentos ----------
-const ORC_ST=[['rascunho','Rascunho','info'],['enviado','Enviado','pend'],['aprovado','Aprovado','ok'],['recusado','Recusado','late']];
+const ORC_ST=[['rascunho','Pendente','info'],['enviado','Enviado','pend'],['aprovado','Aprovado','ok'],['faturado','Faturado','ok'],['recusado','Reprovado','late'],['cancelado','Cancelado','late']];
+const ORC_VEND=['David Monteiro de Souza','DENIVAN RODRIGUES','DEVANIR RODRIGUES DE SOUZA'];
+const orcVendedores=()=>[...new Set([...ORC_VEND,...S.orcamentos.map(o=>o.vendedor).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,'pt'));
+const ORC_IMP=['Inclusos','ICMS incluso. IPI à incluir.'];
+const ORC_FRETE=[['','—'],['CIF','CIF · por conta do remetente'],['FOB','FOB · por conta do destinatário'],['Terceiros','Por conta de terceiros'],['Próprio remetente','Transporte próprio do remetente'],['Próprio destinatário','Transporte próprio do destinatário'],['Sem frete','Sem frete']];
+const ORC_FRETE_L=Object.fromEntries(ORC_FRETE);
 const ORC_L=Object.fromEntries(ORC_ST.map(([k,l,c])=>[k,{l,c}]));
-const COND=[['À vista','0'],['Entrada + 30 dias','0/30'],['15 dias','15'],['28 dias','28'],['30 dias','30'],['30/60 dias','30/60'],['30/60/90 dias','30/60/90'],['28/56/84 dias','28/56/84'],['Personalizada','']];
+const COND=[['À vista','0'],['ANTECIPADO','0'],['7 DDL','7'],['14 DDL','14'],['15 DDL','15'],['21 DDL','21'],['21/42 DDL','21/42'],['28 DDL','28'],['30 DDL','30'],['30/60 DDL','30/60'],['45 DDL','45'],['60 DDL','60'],['30/60/90 DDL','30/60/90'],['28/56/84 DDL','28/56/84'],['Entrada + 30 dias','0/30'],['SINAL 40% E SALDO 30/60 DDL','0/30/60',40],['Personalizada','']];
 const orcValidade=o=>addDias(o.emissao||today,+o.validadeDias||0);
 const orcVencido=o=>['rascunho','enviado'].includes(o.status)&&orcValidade(o)<today;
-const orcPill=o=>orcVencido(o)?'<span class="pill late">Vencido</span>':`<span class="pill ${ORC_L[o.status]?.c||'info'}">${ORC_L[o.status]?.l||esc(o.status||'')}</span>`;
+const orcStatus=o=>o.faturado&&!['cancelado','recusado'].includes(o.status)?'faturado':o.status;
+const orcPill=o=>{const st=orcStatus(o);return orcVencido(o)?'<span class="pill late">Vencido</span>':`<span class="pill ${ORC_L[st]?.c||'info'}">${ORC_L[st]?.l||esc(st||'')}</span>`};
 const n2=v=>+String(v??'').replace(',','.')||0;
 function orcTot(o){const it=o.itens||[];const sp=r2(sum(it.filter(i=>i.tipo!=='S'),i=>n2(i.qtd)*n2(i.unit))),ss=r2(sum(it.filter(i=>i.tipo==='S'),i=>n2(i.qtd)*n2(i.unit)));
   const bruto=r2(sp+ss),de=r2(o.descontoTipo==='%'?bruto*n2(o.desconto)/100:n2(o.desconto)),fr=r2(n2(o.frete));return {sp,ss,bruto,de,fr,total:r2(bruto-de+fr)}}
 const prazosLista=t=>String(t||'').split(/[\/;,\s]+/).map(x=>parseInt(x,10)).filter(x=>!isNaN(x)&&x>=0);
-UI.orc={st:'abertos',q:'',edit:null,dirty:false};
+UI.orc={st:'abertos',q:'',de:'',ate:'',cli:'',vend:'',prod:'',edit:null,dirty:false};
+const orcVendPadrao=()=>{try{return localStorage.getItem('dtruck.vendedor')||''}catch(e){return ''}};
 function orcNovo(pre){const id=S.db.collection('orcamentos').doc().id;
-  UI.orc.edit={id,_novo:true,numero:'',status:'rascunho',emissao:today,validadeDias:7,clienteId:'',contato:'',veiculo:{placa:'',modelo:'',frota:'',km:''},
+  UI.orc.edit={id,_novo:true,numero:'',status:'rascunho',emissao:today,validadeDias:7,clienteId:'',vendedor:orcVendPadrao(),contatoSigla:'',contato:'',contatoCargo:'',contatoTel:'',contatoEmail:'',impostos:'Inclusos',freteMod:'',prazoData:'',veiculo:{placa:'',modelo:'',frota:'',km:''},
     itens:[{tipo:'P',pecaId:'',codigo:'',desc:'',un:'UN',qtd:1,unit:''}],desconto:'',descontoTipo:'R$',frete:'',pagamento:{cond:'À vista',prazos:'0',forma:'PIX'},prazo:'',garantia:'90 dias para serviços executados e conforme fabricante para produtos.',obs:'',...(pre||{})};
   UI.orc.dirty=false;location.hash='#orcamentos';render();window.scrollTo(0,0)}
 function vOrcamentos(){
@@ -2040,10 +2048,13 @@ function vOrcamentos(){
   const f=UI.orc,L=S.orcamentos;
   const abertos=L.filter(o=>['rascunho','enviado'].includes(o.status)&&!orcVencido(o));
   const mes=L.filter(o=>String(o.emissao||'').startsWith(thisMonth));
-  const aprovMes=mes.filter(o=>o.status==='aprovado'),decididos=mes.filter(o=>['aprovado','recusado'].includes(o.status));
+  const aprovMes=mes.filter(o=>['aprovado','faturado'].includes(orcStatus(o))),decididos=mes.filter(o=>['aprovado','faturado','recusado','cancelado'].includes(orcStatus(o)));
   const vencendo=abertos.filter(o=>orcValidade(o)<=addDias(today,2));
-  afterHooks.push(()=>{let t;const i=$('#orq');i.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{f.q=i.value;$('#orc-tab').innerHTML=orcTabela()},200)}});
-  const tabs=[['abertos','Em aberto'],['rascunho','Rascunho'],['enviado','Enviado'],['aprovado','Aprovado'],['recusado','Recusado'],['vencido','Vencido'],['todos','Todos']];
+  afterHooks.push(()=>{let t;const upd=()=>{$('#orc-tab').innerHTML=orcTabela()};
+    [['#orq','q'],['#orf-prod','prod']].forEach(([sel,k])=>{const i=$(sel);i.oninput=()=>{clearTimeout(t);t=setTimeout(()=>{f[k]=i.value;upd()},200)}});
+    [['#orf-de','de'],['#orf-ate','ate'],['#orf-cli','cli'],['#orf-vend','vend']].forEach(([sel,k])=>{$(sel).onchange=e=>{f[k]=e.target.value;upd()}})});
+  const tabs=[['abertos','Em aberto'],['rascunho','Pendente'],['enviado','Enviado'],['aprovado','Aprovado'],['faturado','Faturado'],['recusado','Reprovado'],['cancelado','Cancelado'],['vencido','Vencido'],['todos','Todos']];
+  const clis=[...new Map(L.filter(o=>o.clienteId).map(o=>[o.clienteId,orcCliNome(o)])).entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),'pt'));
   return `<div class="head"><div><h1>Orçamentos</h1><p class="sub">Propostas para clientes, com condição de pagamento, validade e conversão em OS ou venda.</p></div><div class="tools"><button class="btn pri" data-act="orc-new">+ Novo orçamento</button></div></div>
   <div class="kpis">
     <div class="kpi click ${f.st==='abertos'?'hl':''}" data-act="orc-st" data-st="abertos" role="button" tabindex="0"><span class="lbl">Em aberto</span><span class="val">${fmt(sum(abertos,o=>orcTot(o).total))}</span><span class="note">${abertos.length} orçamento(s) aguardando o cliente</span></div>
@@ -2052,34 +2063,46 @@ function vOrcamentos(){
     <div class="kpi"><span class="lbl">Taxa de aprovação no mês</span><span class="val">${decididos.length?Math.round(aprovMes.length/decididos.length*100)+'%':'—'}</span><span class="note">${decididos.length} decidido(s) · ${mes.length} emitido(s)</span></div>
   </div>
   <div class="seltab">${tabs.map(([k,l])=>`<button type="button" class="${f.st===k?'on':''}" data-act="orc-st" data-st="${k}">${l}</button>`).join('')}</div>
-  <div class="filters"><input type="search" id="orq" placeholder="Buscar número, cliente, placa ou item" value="${esc(f.q)}"></div>
+  <div class="filters"><input type="search" id="orq" placeholder="Buscar número, cliente, placa ou item" value="${esc(f.q)}">
+    <label class="hint" style="display:flex;align-items:center;gap:6px">De <input type="date" id="orf-de" value="${esc(f.de)}" aria-label="Emitidos a partir de"></label>
+    <label class="hint" style="display:flex;align-items:center;gap:6px">até <input type="date" id="orf-ate" value="${esc(f.ate)}" aria-label="Emitidos até"></label>
+    <select id="orf-cli" aria-label="Cliente"><option value="">Todos os clientes</option>${clis.map(([id,n])=>`<option value="${id}" ${f.cli===id?'selected':''}>${esc(n)}</option>`).join('')}</select>
+    <select id="orf-vend" aria-label="Vendedor"><option value="">Todos os vendedores</option>${orcVendedores().map(v=>`<option ${f.vend===v?'selected':''}>${esc(v)}</option>`).join('')}</select>
+    <input type="search" id="orf-prod" placeholder="Produto (código ou nome)" value="${esc(f.prod)}" aria-label="Produto"></div>
   <div id="orc-tab">${orcTabela()}</div>`;
 }
 function orcCliNome(o){const c=S.clientes.find(x=>x.id===o.clienteId);return c?(c.fantasia||c.nome):(o.cliente&&o.cliente.nome)||''}
 function orcTabela(){const f=UI.orc,q=f.q.trim().toLowerCase();
-  const R=S.orcamentos.filter(o=>{const v=orcVencido(o);
-      if(f.st==='abertos'&&!(['rascunho','enviado'].includes(o.status)&&!v))return false;if(f.st==='vencido'&&!v)return false;
-      if(['rascunho','enviado'].includes(f.st)&&(o.status!==f.st||v))return false;if(['aprovado','recusado'].includes(f.st)&&o.status!==f.st)return false;
+  const pq=String(f.prod||'').trim().toLowerCase();
+  const R=S.orcamentos.filter(o=>{const v=orcVencido(o),st=orcStatus(o);
+      if(f.st==='abertos'&&!(['rascunho','enviado'].includes(st)&&!v))return false;if(f.st==='vencido'&&!v)return false;
+      if(['rascunho','enviado'].includes(f.st)&&(st!==f.st||v))return false;if(['aprovado','faturado','recusado','cancelado'].includes(f.st)&&st!==f.st)return false;
+      if(f.de&&String(o.emissao||'')<f.de)return false;if(f.ate&&String(o.emissao||'')>f.ate)return false;
+      if(f.cli&&o.clienteId!==f.cli)return false;if(f.vend&&o.vendedor!==f.vend)return false;
+      if(pq&&!(o.itens||[]).some(i=>[i.codigo,i.desc].join(' ').toLowerCase().includes(pq)))return false;
       return !q||[o.numero,orcCliNome(o),o.veiculo&&o.veiculo.placa,...(o.itens||[]).map(i=>i.desc)].join(' ').toLowerCase().includes(q)})
     .sort((a,b)=>String(b.numero).localeCompare(String(a.numero),undefined,{numeric:true}));
-  return `<div class="tw"><table><thead><tr><th>Orçamento</th><th>Emissão</th><th>Cliente</th><th>Caminhão</th><th>Validade</th><th>Pagamento</th><th>Situação</th><th class="num">Total</th><th></th></tr></thead><tbody>
-  ${R.length?R.map(o=>{const t=orcTot(o),v=o.veiculo||{};return `<tr><td><b>${esc(o.numero)}</b>${o.osId?'<div class="hint">virou OS</div>':''}${o.faturado?'<div class="hint">faturado</div>':''}</td><td>${fmtD(o.emissao)}</td><td>${esc(orcCliNome(o))||'—'}</td><td>${esc(placaFmt(v.placa))||'—'}<div class="hint">${esc(v.modelo||'')}</div></td>
+  return `<div class="summary"><span>${R.length} orçamento(s) · ${fmt(sum(R,o=>orcTot(o).total))}</span></div><div class="tw"><table><thead><tr><th>Orçamento</th><th>Emissão</th><th>Cliente</th><th>Vendedor</th><th>Caminhão</th><th>Validade</th><th>Pagamento</th><th>Situação</th><th class="num">Total</th><th></th></tr></thead><tbody>
+  ${R.length?R.map(o=>{const t=orcTot(o),v=o.veiculo||{};return `<tr><td><b>${esc(o.numero)}</b>${o.osId?'<div class="hint">virou OS</div>':''}</td><td>${fmtD(o.emissao)}</td><td>${esc(orcCliNome(o))||'—'}</td><td class="hint" style="color:var(--ink)">${esc(o.vendedor||'')||'—'}</td><td>${esc(placaFmt(v.placa))||'—'}<div class="hint">${esc(v.modelo||'')}</div></td>
     <td>${fmtD(orcValidade(o))}</td><td class="hint" style="color:var(--ink)">${esc(o.pagamento&&o.pagamento.cond||'')}</td><td>${orcPill(o)}</td><td class="num"><b>${fmt(t.total)}</b></td>
     <td><div class="act"><button class="btn sm" data-act="orc-open" data-id="${o.id}">Abrir</button><button class="btn sm ghost" data-act="orc-print" data-id="${o.id}">Imprimir</button><button class="btn sm ghost" data-act="orc-dup" data-id="${o.id}">Duplicar</button>${can('orcamentos','editar')?`<button class="btn sm ghost danger" data-act="orc-del" data-id="${o.id}">Excluir</button>`:''}</div></td></tr>`}).join('')
-  :`<tr><td colspan="9" class="empty">${S.orcamentos.length?'Nenhum orçamento nesta situação.':'Nenhum orçamento ainda. Clique em “+ Novo orçamento”.'}</td></tr>`}</tbody></table></div>`}
+  :`<tr><td colspan="10" class="empty">${S.orcamentos.length?'Nenhum orçamento com esses filtros.':'Nenhum orçamento ainda. Clique em “+ Novo orçamento”.'}</td></tr>`}</tbody></table></div>`}
 function orcEditor(){
   const o=UI.orc.edit,ro=!can('orcamentos','editar'),dis=ro?'disabled':'',v=o.veiculo||{},pg=o.pagamento||{},cl=S.clientes.find(c=>c.id===o.clienteId);
   const travado=!!(o.faturado||o.osId);
   const inp=(path,lbl,cls='w2',extra='')=>`<div class="f ${cls}"><label for="of-${path}">${lbl}</label><input id="of-${path}" data-of="${path}" value="${esc(getPath(o,path)??'')}" ${extra} ${dis}></div>`;
-  return `<div class="head"><div><h1>${o.numero?'Orçamento '+esc(o.numero):'Novo orçamento'} ${orcPill(o)}</h1><p class="sub">${o._novo?'O número é gerado automaticamente ao salvar.':'Emitido em '+fmtD(o.emissao)+' · válido até '+fmtD(orcValidade(o))}${o.osId?' · virou OS':''}${o.faturado?' · faturado em '+fmtD(o.faturado.em):''}</p></div>
+  return `<div class="head"><div><h1>${o.numero?'Orçamento '+esc(o.numero):'Novo orçamento'} ${orcPill(o)}</h1><p class="sub">${o._novo?'O número é gerado automaticamente ao salvar.':'Emitido em '+fmtD(o.emissao)+' · válido até '+fmtD(orcValidade(o))}${o.osId?' · virou OS':''}${o.dataAprovacao?' · aprovado em '+fmtD(o.dataAprovacao):''}${o.faturado?' · faturado em '+fmtD(o.faturado.em):''}</p></div>
    <div class="tools"><button class="btn" data-act="orc-back">← Voltar</button>${!o._novo&&!ro?'<button class="btn danger" data-act="orc-del-cur">Excluir</button>':''}${o._novo?'':'<button class="btn" data-act="orc-print-cur">Imprimir / PDF</button><button class="btn" data-act="orc-dup-cur">Duplicar</button>'}<button class="btn pri" data-act="orc-save">Salvar</button></div></div>
   ${!o._novo&&!ro?`<div class="panel orc-acoes" style="margin-bottom:16px"><span><b>Situação:</b></span>${ORC_ST.map(([k,l])=>`<button type="button" class="btn sm ${o.status===k?'pri':''}" data-act="orc-status" data-st="${k}">${l}</button>`).join('')}
-    <span style="flex:1"></span>${o.status==='aprovado'?`${o.osId?`<a class="btn sm" href="#os" data-act="orc-ver-os">Abrir OS</a>`:(can('os','editar')?'<button type="button" class="btn sm" data-act="orc-gerar-os">Gerar OS</button>':'')}${o.faturado?`<span class="pill ok">Faturado: ${(o.faturado.lancIds||[]).length} parcela(s)</span>`:(o.osId?'':'<button type="button" class="btn sm pri" data-act="orc-faturar">Faturar venda direta</button>')}`:'<span class="hint">Aprove o orçamento para gerar OS ou faturar.</span>'}</div>`:''}
+    <span style="flex:1"></span>${['aprovado','faturado'].includes(o.status)?`${o.osId?`<a class="btn sm" href="#os" data-act="orc-ver-os">Abrir OS</a>`:(can('os','editar')?'<button type="button" class="btn sm" data-act="orc-gerar-os">Gerar OS</button>':'')}${o.faturado?`<span class="pill ok">Faturado: ${(o.faturado.lancIds||[]).length} parcela(s)</span>`:(o.osId?'':'<button type="button" class="btn sm pri" data-act="orc-faturar">Faturar venda direta</button>')}`:'<span class="hint">Aprove o orçamento para gerar OS ou faturar.</span>'}</div>`:''}
   <div class="osgrid">
    <div class="panel"><h2>Cliente</h2><div class="form">
      <div class="f w6"><label for="of-cli">Cliente</label><div style="display:flex;gap:6px"><select id="of-cli" data-of="clienteId" style="flex:1;min-width:0" ${dis}><option value="">— selecione —</option>${cliOpts(o.clienteId)}</select><button type="button" class="btn sm" data-act="orc-newcli" ${ro?'hidden':''}>+ Novo</button></div></div>
      ${cl?`<div class="f w6 hint" style="color:var(--ink);line-height:1.6"><b>${esc(cl.nome)}</b>${cl.fantasia?' · '+esc(cl.fantasia):''}<br>${esc(cl.documento||'')}${cl.ie?' · IE '+esc(cl.ie):''}${cl.telefone?' · '+esc(cl.telefone):''}${cl.email?' · '+esc(cl.email):''}<br>${esc(endLinha(cl))}</div>`:''}
-     ${inp('contato','A/C (contato do cliente)','w6','placeholder="Nome de quem pediu o orçamento"')}
+     <div class="f w1"><label for="of-sig">Sigla</label><select id="of-sig" data-of="contatoSigla" ${dis}>${['','Sr.','Sra.'].map(x=>`<option ${(o.contatoSigla||'')===x?'selected':''}>${x}</option>`).join('')}</select></div>
+     ${inp('contato','Contato (A/C)','w3','placeholder="Nome de quem pediu o orçamento"')}${inp('contatoCargo','Cargo','w2')}
+     ${inp('contatoTel','Telefone do contato','w3','inputmode="tel"')}${inp('contatoEmail','E-mail do contato','w3','type="email"')}
+     <div class="f w6"><label for="of-vend">Vendedor</label><input id="of-vend" list="dl-vend" data-of="vendedor" value="${esc(o.vendedor||'')}" placeholder="Escolha ou digite" ${dis}><datalist id="dl-vend">${orcVendedores().map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist></div>
    </div></div>
    <div class="panel"><h2>Caminhão (opcional)</h2><div class="form">
      ${inp('veiculo.placa','Placa','w2','style="text-transform:uppercase"')}${inp('veiculo.modelo','Marca / modelo','w4')}${inp('veiculo.frota','Frota','w2')}${inp('veiculo.km','Km','w2','inputmode="numeric"')}
@@ -2095,16 +2118,20 @@ function orcEditor(){
       <td><input data-of="itens.${i}.unit" data-orc-n="${i}" value="${esc(it.unit)}" inputmode="decimal" style="width:100%;text-align:right" ${dis}></td>
       <td class="num" id="orc-sub-${i}">${fmt(n2(it.qtd)*n2(it.unit))}</td><td>${ro||travado?'':`<button type="button" class="btn sm ghost danger" data-act="orc-rm" data-i="${i}" aria-label="Remover">✕</button>`}</td></tr>`).join('')}
     </tbody></table></div>
-    ${ro||travado?'':'<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn sm" data-act="orc-add" data-t="P">+ Produto</button><button type="button" class="btn sm" data-act="orc-add" data-t="S">+ Serviço</button></div>'}
+    ${ro||travado?'':'<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" data-act="orc-add" data-t="P">+ Produto</button><button type="button" class="btn sm" data-act="orc-add" data-t="S">+ Serviço</button><span style="flex:1"></span><button type="button" class="btn sm ghost" data-act="orc-precos" title="Troca o valor unitário dos produtos pelo preço atual do cadastro">Atualizar preços</button></div>'}
   </div>
   <div class="osgrid">
    <div class="panel"><h2>Condições</h2><div class="form">
-     <div class="f w3"><label for="of-cond">Condição de pagamento</label><select id="of-cond" data-orc-cond="1" ${dis}>${COND.map(([l])=>`<option ${pg.cond===l?'selected':''}>${l}</option>`).join('')}</select></div>
+     <div class="f w3"><label for="of-cond">Condição de pagamento</label><select id="of-cond" data-orc-cond="1" ${dis}>${(COND.some(c=>c[0]===pg.cond)||!pg.cond?[]:[[pg.cond]]).concat(COND).map(([l])=>`<option ${pg.cond===l?'selected':''}>${esc(l)}</option>`).join('')}</select></div>
      <div class="f w3"><label for="of-prazos">Prazos (dias)</label><input id="of-prazos" data-of="pagamento.prazos" value="${esc(pg.prazos||'')}" placeholder="ex.: 0/30/60" ${dis}><span class="hint">0 = à vista. Separe por barra.</span></div>
+     <div class="f w3"><label for="of-sinal">Sinal / entrada (%)</label><input id="of-sinal" data-of="pagamento.sinal" value="${esc(pg.sinal||'')}" inputmode="decimal" placeholder="ex.: 40" ${dis}><span class="hint">Vazio = parcelas iguais.</span></div>
      <div class="f w3"><label for="of-forma">Forma de pagamento</label><select id="of-forma" data-of="pagamento.forma" ${dis}>${FORMAS.map(x=>`<option ${pg.forma===x?'selected':''}>${x}</option>`).join('')}</select></div>
-     <div class="f w1"><label for="of-emi">Emissão</label><input id="of-emi" type="date" data-of="emissao" value="${esc(o.emissao)}" ${dis}></div>
-     <div class="f w2"><label for="of-val">Validade (dias)</label><input id="of-val" data-of="validadeDias" value="${esc(o.validadeDias)}" inputmode="numeric" ${dis}></div>
-     ${inp('prazo','Prazo de entrega / execução','w6','placeholder="Ex.: 2 dias úteis após aprovação"')}
+     <div class="f w2"><label for="of-emi">Emissão</label><input id="of-emi" type="date" data-of="emissao" value="${esc(o.emissao)}" ${dis}></div>
+     <div class="f w1"><label for="of-val">Validade (dias)</label><input id="of-val" data-of="validadeDias" value="${esc(o.validadeDias)}" inputmode="numeric" ${dis}></div>
+     <div class="f w3"><label for="of-imp">Impostos</label><input id="of-imp" list="dl-imp" data-of="impostos" value="${esc(o.impostos||'')}" ${dis}><datalist id="dl-imp">${ORC_IMP.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist></div>
+     <div class="f w3"><label for="of-fmod">Modalidade do frete</label><select id="of-fmod" data-of="freteMod" ${dis}>${ORC_FRETE.map(([k,l])=>`<option value="${esc(k)}" ${(o.freteMod||'')===k?'selected':''}>${esc(l)}</option>`).join('')}</select></div>
+     <div class="f w2"><label for="of-pzd">Prazo de entrega</label><input id="of-pzd" type="date" data-of="prazoData" value="${esc(o.prazoData||'')}" ${dis}></div>
+     ${inp('prazo','Observação do prazo','w4','placeholder="Ex.: 2 dias úteis após aprovação"')}
      ${inp('garantia','Garantia','w6')}
      <div class="f w6"><label for="of-obs">Observações</label><textarea id="of-obs" data-of="obs" rows="3" ${dis}>${esc(o.obs)}</textarea></div>
    </div></div>
@@ -2118,9 +2145,14 @@ function orcEditor(){
   </div>`;
 }
 function orcTotHtml(o){const t=orcTot(o);return `<div class="li"><span>Produtos</span><span class="num">${fmt(t.sp)}</span></div><div class="li"><span>Serviços</span><span class="num">${fmt(t.ss)}</span></div>${t.de?`<div class="li"><span>Desconto${o.descontoTipo==='%'?' ('+esc(o.desconto)+'%)':''}</span><span class="num neg">−${fmt(t.de)}</span></div>`:''}${t.fr?`<div class="li"><span>Frete / outros</span><span class="num">${fmt(t.fr)}</span></div>`:''}<div class="li" style="font-size:18px"><b>Total</b><b class="num">${fmt(t.total)}</b></div>`}
-function orcParcelas(o,base){const t=orcTot(o).total,pz=prazosLista(o.pagamento&&o.pagamento.prazos);const n=Math.max(1,pz.length);const v=Math.floor(t/n*100)/100;
-  return (pz.length?pz:[0]).map((d,i)=>({venc:addDias(base||o.emissao||today,d),dias:d,valor:i===n-1?r2(t-v*(n-1)):v}))}
-function orcParcHtml(o){const P=orcParcelas(o);return '<b>Parcelas:</b> '+P.map(p=>`${fmt(p.valor)} ${p.dias?'em '+p.dias+' dias':'à vista'}`).join(' + ')}
+function orcParcelas(o,base){const t=orcTot(o).total,pz=prazosLista(o.pagamento&&o.pagamento.prazos),b=base||o.emissao||today;const n=Math.max(1,pz.length);
+  const sn=Math.min(100,Math.max(0,n2(o.pagamento&&o.pagamento.sinal)));
+  if(sn&&n>1){const s=r2(t*sn/100),rest=r2(t-s),m=n-1,v=Math.floor(rest/m*100)/100;
+    return pz.map((d,i)=>({venc:addDias(b,d),dias:d,valor:i===0?s:(i===n-1?r2(rest-v*(m-1)):v),sinal:i===0}))}
+  const v=Math.floor(t/n*100)/100;
+  return (pz.length?pz:[0]).map((d,i)=>({venc:addDias(b,d),dias:d,valor:i===n-1?r2(t-v*(n-1)):v}))}
+const orcParcTxt=o=>orcParcelas(o).map(p=>`${fmt(p.valor)} ${p.sinal?'de sinal'+(p.dias?' em '+p.dias+' dias':''):(p.dias?'em '+p.dias+' dias':'à vista')}`).join(' + ');
+function orcParcHtml(o){return '<b>Parcelas:</b> '+orcParcTxt(o)}
 function orcLimpo(o){const c=JSON.parse(JSON.stringify(o));delete c.id;delete c._novo;c.veiculo=c.veiculo||{};c.veiculo.placa=placaFmt(c.veiculo.placa);
   c.itens=(c.itens||[]).filter(i=>String(i.desc||'').trim()||i.pecaId).map(i=>({tipo:i.tipo==='S'?'S':'P',pecaId:i.tipo==='S'?'':(i.pecaId||''),codigo:i.tipo==='S'?'':(i.codigo||''),desc:String(i.desc||'').trim(),un:String(i.un||'').trim()||(i.tipo==='S'?'SV':'UN'),qtd:n2(i.qtd)||1,unit:r2(n2(i.unit))}));
   c.desconto=n2(c.desconto);c.frete=r2(n2(c.frete));c.validadeDias=Math.max(0,parseInt(c.validadeDias,10)||0);
@@ -2133,13 +2165,15 @@ async function orcSalvar(silencioso){const o=UI.orc.edit;if(!o.clienteId){toast(
   if(ok){UI.orc.edit={...d,id:o.id};if(!UI.orc.edit.itens.length)UI.orc.edit.itens=[{tipo:'P',pecaId:'',codigo:'',desc:'',un:'UN',qtd:1,unit:''}];UI.orc.dirty=false;render()}return ok}
 function orcImprimir(o0){const o=orcLimpo(o0),t=orcTot(o),c=o.cliente||{},v=o.veiculo||{},pg=o.pagamento||{};
   imprimir('orc',`<h1 class="pr-title">ORÇAMENTO</h1><p class="pr-sub">Nº ${esc(o.numero)} · emitido em ${fmtD(o.emissao)} · válido até ${fmtD(orcValidade(o))}</p>
-  <div class="pr-row"><div class="pr-box" style="flex:2"><h4>Cliente</h4><b>${esc(c.nome||'')}</b>${c.fantasia?' · '+esc(c.fantasia):''}<div>${esc(c.doc||'')}${c.ie?' · IE '+esc(c.ie):''}</div><div>${esc(c.end||'')}</div><div>${[c.tel,c.email].filter(Boolean).map(esc).join(' · ')}</div>${o.contato?`<div>A/C: <b>${esc(o.contato)}</b></div>`:''}</div>
+  <div class="pr-row"><div class="pr-box" style="flex:2"><h4>Cliente</h4><b>${esc(c.nome||'')}</b>${c.fantasia?' · '+esc(c.fantasia):''}<div>${esc(c.doc||'')}${c.ie?' · IE '+esc(c.ie):''}</div><div>${esc(c.end||'')}</div><div>${[c.tel,c.email].filter(Boolean).map(esc).join(' · ')}</div>${o.contato?`<div>A/C: <b>${esc([o.contatoSigla,o.contato].filter(Boolean).join(' '))}</b>${o.contatoCargo?' · '+esc(o.contatoCargo):''}${[o.contatoTel,o.contatoEmail].filter(Boolean).map(x=>' · '+esc(x)).join('')}</div>`:''}</div>
    ${v.placa||v.modelo?`<div class="pr-box"><h4>Caminhão</h4><b>${esc(placaFmt(v.placa))}</b> ${esc(v.modelo||'')}<div>${v.frota?'Frota '+esc(v.frota):''}${v.km?' · Km '+esc(v.km):''}</div></div>`:''}</div>
   <table class="pr-t"><thead><tr><th style="width:12%">Código</th><th>Descrição</th><th style="width:7%">Un</th><th class="r" style="width:8%">Qtd</th><th class="r" style="width:14%">Valor unit.</th><th class="r" style="width:14%">Total</th></tr></thead><tbody>
   ${o.itens.map(i=>`<tr><td>${esc(i.codigo||(i.tipo==='S'?'Serviço':''))}</td><td>${esc(i.desc)}</td><td>${esc(i.un)}</td><td class="r">${String(i.qtd).replace('.',',')}</td><td class="r">${fmt(i.unit)}</td><td class="r">${fmt(i.qtd*i.unit)}</td></tr>`).join('')}</tbody></table>
   <table class="pr-tot"><tr><td>Produtos</td><td class="r">${fmt(t.sp)}</td></tr><tr><td>Serviços</td><td class="r">${fmt(t.ss)}</td></tr>${t.de?`<tr><td>Desconto${o.descontoTipo==='%'?' ('+String(o.desconto).replace('.',',')+'%)':''}</td><td class="r">−${fmt(t.de)}</td></tr>`:''}${t.fr?`<tr><td>Frete / outros</td><td class="r">${fmt(t.fr)}</td></tr>`:''}<tr class="b"><td>Total</td><td class="r">${fmt(t.total)}</td></tr></table>
-  <h3>Condições</h3><table class="pr-id"><tr><th>Pagamento</th><td>${esc(pg.cond||'')} · ${esc(pg.forma||'')}</td></tr><tr><th>Parcelas</th><td>${orcParcelas(o).map(p=>`${fmt(p.valor)} ${p.dias?'em '+p.dias+' dias':'à vista'}`).join(' + ')}</td></tr>
-   ${o.prazo?`<tr><th>Prazo</th><td>${esc(o.prazo)}</td></tr>`:''}${o.garantia?`<tr><th>Garantia</th><td>${esc(o.garantia)}</td></tr>`:''}<tr><th>Validade</th><td>Proposta válida até ${fmtD(orcValidade(o))}</td></tr></table>
+  <h3>Condições</h3><table class="pr-id"><tr><th>Pagamento</th><td>${esc(pg.cond||'')} · ${esc(pg.forma||'')}</td></tr><tr><th>Parcelas</th><td>${orcParcTxt(o)}</td></tr>
+   ${o.impostos?`<tr><th>Impostos</th><td>${esc(o.impostos)}</td></tr>`:''}${o.freteMod?`<tr><th>Frete</th><td>${esc(ORC_FRETE_L[o.freteMod]||o.freteMod)}</td></tr>`:''}
+   ${o.prazoData||o.prazo?`<tr><th>Prazo de entrega</th><td>${[o.prazoData?fmtD(o.prazoData):'',o.prazo?esc(o.prazo):''].filter(Boolean).join(' · ')}</td></tr>`:''}
+   ${o.vendedor?`<tr><th>Vendedor</th><td>${esc(o.vendedor)}</td></tr>`:''}${o.dataAprovacao?`<tr><th>Aprovado em</th><td>${fmtD(o.dataAprovacao)}</td></tr>`:''}${o.garantia?`<tr><th>Garantia</th><td>${esc(o.garantia)}</td></tr>`:''}<tr><th>Validade</th><td>Proposta válida até ${fmtD(orcValidade(o))}</td></tr></table>
   ${o.obs?`<h3>Observações</h3><p>${esc(o.obs).replace(/\n/g,'<br>')}</p>`:''}
   <div class="pr-sign"><div><span></span>Dtruck Center</div><div><span></span>De acordo — ${esc(c.nome||'Cliente')}<br>Data: ____/____/______</div></div>`)}
 // edição: campos, busca de produto, totais
@@ -2151,8 +2185,10 @@ document.addEventListener('input',e=>{const el=e.target;if(!UI.orc.edit||!el.dat
     const p=S.pecas.find(x=>String(x.codigo)===cod&&v.includes(' — '))||S.pecas.find(x=>normCod(x.codigo)===normCod(v));
     UI.orc.dirty=true;if(p){it.pecaId=p.id;it.codigo=p.codigo;it.desc=p.descricao;it.un=p.unidade||'UN';if(!n2(it.unit))it.unit=p.preco||'';render()}else{it.pecaId='';it.codigo='';it.desc=v}}});
 document.addEventListener('change',e=>{const el=e.target;if(!UI.orc.edit||!el.dataset)return;const o=UI.orc.edit;
-  if(el.dataset.orcCond){o.pagamento=o.pagamento||{};o.pagamento.cond=el.value;const c=COND.find(x=>x[0]===el.value);if(c&&c[1]!=='')o.pagamento.prazos=c[1];UI.orc.dirty=true;render()}
+  if(el.dataset.orcCond){o.pagamento=o.pagamento||{};o.pagamento.cond=el.value;const c=COND.find(x=>x[0]===el.value);if(c&&c[1]!==''){o.pagamento.prazos=c[1];o.pagamento.sinal=c[2]?String(c[2]):''}UI.orc.dirty=true;render()}
   else if(el.dataset.orcTipo!==undefined){const it=o.itens[+el.dataset.orcTipo];it.tipo=el.value;it.pecaId='';it.codigo='';it.un=el.value==='S'?'SV':'UN';UI.orc.dirty=true;render()}
+  else if(['contatoSigla','freteMod','prazoData'].includes(el.dataset.of)){setPath(o,el.dataset.of,el.value);UI.orc.dirty=true}
+  else if(el.dataset.of==='vendedor'){try{localStorage.setItem('dtruck.vendedor',el.value)}catch(x){}}
   else if(el.dataset.of==='clienteId'||el.dataset.of==='descontoTipo'||el.dataset.of==='pagamento.forma'){setPath(o,el.dataset.of,el.value);UI.orc.dirty=true;if(el.dataset.of!=='pagamento.forma')render()}});
 async function orcGerarOS(){const o=UI.orc.edit;if(UI.orc.dirty&&!await orcSalvar(true))return;
   const id=S.db.collection('os').doc().id;let numero;try{numero=(await DtruckAPI.proximoNumero('os')).numero}catch(e){toast(e.message||'Não consegui gerar o número da OS.');return}
@@ -2175,14 +2211,14 @@ function orcFaturar(){const o=UI.orc.edit;const P=orcParcelas(o,today);
         await ref.set({tipo:'entrada',descricao:`Orçamento ${o.numero} · ${cl?cl.nome:''}${P.length>1?` (${i+1}/${P.length})`:''}`,data:p.venc,categoria:cat,valor:p.valor,forma:o.pagamento.forma||'Boleto',documento:'ORC '+o.numero+(P.length>1?' parc. '+(i+1):''),obs:'',
           pago,dataPagamento:pago?today:'',clienteId:o.clienteId,fornecedor:'',pecaId:'',qtd:0,orcId:o.id,exemplo:false,criadoEm:Date.now()});ids.push(ref.id)}
       for(const it of o.itens){const pc=it.pecaId&&pecaById(it.pecaId);if(pc&&n2(it.qtd)){await S.db.doc('pecas/'+pc.id).update({estoque:(+pc.estoque||0)-n2(it.qtd)});baixas.push({pecaId:pc.id,qtd:n2(it.qtd)})}}
-      const fat={em:today,lancIds:ids,baixas};await S.db.doc('orcamentos/'+o.id).update({faturado:fat});UI.orc.edit.faturado=fat})(),'Orçamento faturado');if(ok)render();return ok})}
+      const fat={em:today,lancIds:ids,baixas};await S.db.doc('orcamentos/'+o.id).update({faturado:fat,status:'faturado'});UI.orc.edit.faturado=fat;UI.orc.edit.status='faturado'})(),'Orçamento faturado');if(ok)render();return ok})}
 function orcExcluir(o,noEditor){if(!o)return;const f=o.faturado;const pagos=f?(f.lancIds||[]).filter(id=>S.lancs.find(l=>l.id===id&&l.pago)).length:0;
   if(pagos){toast(`O orçamento ${o.numero} tem ${pagos} parcela(s) já recebida(s). Estorne em Contas a receber antes de excluir.`);return}
   confirmBox('Excluir orçamento',`Excluir o orçamento ${esc(o.numero||'')}${f?'? As parcelas em aberto serão apagadas e os produtos voltam ao estoque':''}${o.osId?'. A OS gerada a partir dele continua':''}? Isso não pode ser desfeito.`,'Excluir',async()=>{
     const ok=await guard((async()=>{if(f){for(const id of f.lancIds||[])await S.db.doc('lancamentos/'+id).delete();for(const b of f.baixas||[]){const pc=pecaById(b.pecaId);if(pc)await S.db.doc('pecas/'+pc.id).update({estoque:(+pc.estoque||0)+b.qtd})}}
       await S.db.doc('orcamentos/'+o.id).delete()})(),'Orçamento excluído');if(ok&&noEditor){UI.orc.edit=null;UI.orc.dirty=false}if(ok)render()})}
 function orcDuplicar(o){const id=S.db.collection('orcamentos').doc().id;const c=JSON.parse(JSON.stringify(o));
-  UI.orc.edit={...c,id,_novo:true,numero:'',status:'rascunho',emissao:today,osId:'',faturado:null,criadoEm:0};UI.orc.dirty=true;location.hash='#orcamentos';render();window.scrollTo(0,0);toast('Cópia criada: ajuste e salve')}
+  UI.orc.edit={...c,id,_novo:true,numero:'',status:'rascunho',emissao:today,osId:'',faturado:null,dataAprovacao:'',criadoEm:0};UI.orc.dirty=true;location.hash='#orcamentos';render();window.scrollTo(0,0);toast('Cópia criada: ajuste e salve')}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;if(!a.startsWith('orc-'))return;
   const find=id=>S.orcamentos.find(x=>x.id===id);
   switch(a){
@@ -2194,7 +2230,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
     case 'orc-add':UI.orc.edit.itens.push(b.dataset.t==='S'?{tipo:'S',desc:'',un:'SV',qtd:1,unit:''}:{tipo:'P',pecaId:'',codigo:'',desc:'',un:'UN',qtd:1,unit:''});UI.orc.dirty=true;render();
       setTimeout(()=>{const els=document.querySelectorAll(b.dataset.t==='S'?'[data-of$=".desc"]':'[data-orc-busca]');const last=els[els.length-1];if(last)last.focus()},30);break;
     case 'orc-rm':UI.orc.edit.itens.splice(+b.dataset.i,1);UI.orc.dirty=true;render();break;
-    case 'orc-status':{const st=b.dataset.st;UI.orc.edit.status=st;UI.orc.dirty=true;await orcSalvar(true);toast('Situação: '+ORC_L[st].l);break}
+    case 'orc-precos':{const o=UI.orc.edit;let n=0;(o.itens||[]).forEach(it=>{const p=it.tipo!=='S'&&it.pecaId&&pecaById(it.pecaId);if(p&&n2(p.preco)&&n2(p.preco)!==n2(it.unit)){it.unit=p.preco;n++}});
+      if(n){UI.orc.dirty=true;render()}toast(n?n+' preço(s) atualizado(s). Confira e salve.':'Os preços já estão iguais ao cadastro.');break}
+    case 'orc-status':{const st=b.dataset.st;UI.orc.edit.status=st;UI.orc.dirty=true;if(['aprovado','faturado'].includes(st)&&!UI.orc.edit.dataAprovacao)UI.orc.edit.dataAprovacao=today;if(['rascunho','enviado','recusado','cancelado'].includes(st))UI.orc.edit.dataAprovacao='';await orcSalvar(true);toast('Situação: '+ORC_L[st].l);break}
     case 'orc-gerar-os':confirmBox('Gerar OS','Criar uma ordem de serviço com o cliente, o caminhão, os serviços e os produtos deste orçamento?','Gerar OS',orcGerarOS);break;
     case 'orc-ver-os':{e.preventDefault();const os=S.os.find(x=>x.id===UI.orc.edit.osId);if(os){UI.os.edit=JSON.parse(JSON.stringify(os));UI.os.dirty=false}UI.orc.edit=null;location.hash='#os';break}
     case 'orc-faturar':orcFaturar();break;

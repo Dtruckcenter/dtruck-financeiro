@@ -115,6 +115,7 @@ async function ensureSchema(db) {
     db.prepare(`INSERT OR IGNORE INTO numeracao (tipo, nome, prefixo, com_ano, digitos, reinicia_ano, proximo, ano) VALUES ('laudo', 'Laudo técnico', '', 0, 3, 0, 6, 0)`),
     db.prepare(`INSERT OR IGNORE INTO numeracao (tipo, nome, prefixo, com_ano, digitos, reinicia_ano, proximo, ano) VALUES ('orcamento', 'Orçamento', 'ORC', 1, 4, 1, 1, 0)`),
   ]);
+  try { await db.prepare(`ALTER TABLE numeracao ADD COLUMN formato TEXT NOT NULL DEFAULT 'hifen'`).run(); } catch { /* coluna já existe */ }
   schemaReady = true;
 }
 
@@ -399,7 +400,10 @@ export async function onRequest({ request, env, params }) {
   // ----- Numeração de documentos (OS, laudos…) -----
   if (parts[0] === 'numeracao') {
     const ano = new Date(Date.now() - 3 * 3600e3).getUTCFullYear();   // horário de Brasília
-    const formatar = (r, n, y) => [r.prefixo, r.com_ano ? String(y) : '', String(n).padStart(r.digitos, '0')].filter(Boolean).join('-');
+    // formato 'hifen': ORC-2026-0001 · formato 'barra': 661/2026 (número antes do ano, como no LocControl)
+    const formatar = (r, n, y) => r.formato === 'barra'
+      ? (r.prefixo ? r.prefixo + ' ' : '') + String(n).padStart(r.digitos, '0') + (r.com_ano ? '/' + y : '')
+      : [r.prefixo, r.com_ano ? String(y) : '', String(n).padStart(r.digitos, '0')].filter(Boolean).join('-');
     if (parts.length === 1 && method === 'GET') {
       const { results } = await db.prepare(`SELECT * FROM numeracao ORDER BY tipo`).all();
       return json({ ano, tipos: results.map(r => {
@@ -416,7 +420,7 @@ export async function onRequest({ request, env, params }) {
       const r = await db.prepare(
         `UPDATE numeracao SET proximo = CASE WHEN reinicia_ano = 1 AND ano <> 0 AND ano <> ?1 THEN 2 ELSE proximo + 1 END,
            ano = ?1, ultimo_em = ?2 WHERE tipo = ?3
-         RETURNING proximo - 1 AS n, prefixo, com_ano, digitos`
+         RETURNING proximo - 1 AS n, prefixo, com_ano, digitos, formato`
       ).bind(ano, Date.now(), tipo).first();
       if (!r) return fail(404, 'Numeração não configurada');
       const numero = formatar(r, r.n, ano);
@@ -429,9 +433,10 @@ export async function onRequest({ request, env, params }) {
       const b = await readJson(request); if (!b.body) return fail(400, 'Dados inválidos');
       const x = b.body, prefixo = String(x.prefixo || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
       const digitos = Math.min(8, Math.max(1, parseInt(x.digitos, 10) || 4)), proximo = Math.max(1, parseInt(x.proximo, 10) || 1);
-      await db.prepare(`UPDATE numeracao SET prefixo = ?1, com_ano = ?2, digitos = ?3, reinicia_ano = ?4, proximo = ?5, ano = ?6 WHERE tipo = ?7`)
-        .bind(prefixo, x.com_ano ? 1 : 0, digitos, x.reinicia_ano ? 1 : 0, proximo, ano, tipo).run();
-      await audit(db, me.email, 'config', 'numeracao', tipo, { prefixo, com_ano: !!x.com_ano, digitos, reinicia_ano: !!x.reinicia_ano, proximo });
+      const formato = x.formato === 'barra' ? 'barra' : 'hifen';
+      await db.prepare(`UPDATE numeracao SET prefixo = ?1, com_ano = ?2, digitos = ?3, reinicia_ano = ?4, proximo = ?5, ano = ?6, formato = ?8 WHERE tipo = ?7`)
+        .bind(prefixo, x.com_ano ? 1 : 0, digitos, x.reinicia_ano ? 1 : 0, proximo, ano, tipo, formato).run();
+      await audit(db, me.email, 'config', 'numeracao', tipo, { prefixo, com_ano: !!x.com_ano, digitos, reinicia_ano: !!x.reinicia_ano, proximo, formato });
       return noContent();
     }
     return fail(405, 'Método não permitido');
