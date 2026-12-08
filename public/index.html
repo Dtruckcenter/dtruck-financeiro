@@ -1120,7 +1120,7 @@ function vContas(tipo){
   const mes=S.lancs.filter(l=>l.tipo===tipo&&l.pago&&caixaDate(l).startsWith(thisMonth));
   const abas=`<div class="modotab"><button type="button" class="${f.modo!=='cat'?'on':''}" data-act="ct-modo" data-t="${tipo}" data-m="lista">Contas</button><button type="button" class="${f.modo==='cat'?'on':''}" data-act="ct-modo" data-t="${tipo}" data-m="cat">Categorias</button></div>`;
   const cabec=`<div class="head"><div><h1>${P?'Contas a pagar':'Contas a receber'}</h1><p class="sub">${P?'Boletos e despesas a pagar. As contas das notas dos fornecedores entram sozinhas pela Receita.':'Valores que os clientes devem à Dtruck, por vencimento.'}</p></div>
-    <div class="tools">${P&&can('pagar','editar')?`<button class="btn" data-act="ct-comp">Ler comprovante</button>`:''}${can(P?'pagar':'receber','editar')?`<button class="btn" data-act="ct-import" data-t="${tipo}">Importar do LocControl</button>`:''}<button class="btn pri" data-act="new-conta" data-tipo="${tipo}">+ ${P?'Nova conta a pagar':'Nova conta a receber'}</button></div></div>${abas}`;
+    <div class="tools">${P&&can('pagar','editar')?`<button class="btn" data-act="ct-dda">Importar DDA</button><button class="btn" data-act="ct-comp">Ler comprovante</button>`:''}${can(P?'pagar':'receber','editar')?`<button class="btn" data-act="ct-import" data-t="${tipo}">Importar do LocControl</button>`:''}<button class="btn pri" data-act="new-conta" data-tipo="${tipo}">+ ${P?'Nova conta a pagar':'Nova conta a receber'}</button></div></div>${abas}`;
   if(f.modo==='cat')return cabec+catResumo(tipo);
   afterHooks.push(()=>{const upd=()=>{$('#ct-tab').innerHTML=contasTabela(tipo)};
     $('#ct-per').onchange=e=>{f.per=e.target.value;upd()};$('#ct-cat').onchange=e=>{f.cat=e.target.value;f.sel.clear();upd()};
@@ -1142,6 +1142,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
     case 'ct-per-clear':f.per='';render();break;
     case 'ct-import':contasImportar(T);break;
     case 'ct-comp':compImportar();break;
+    case 'ct-dda':ddaImportar();break;
     case 'ct-del':{const L=S.lancs.filter(l=>f.sel.has(l.id)&&!l.pago);if(!L.length)return;const est=L.some(stockEffect);
       confirmBox('Excluir contas',`Excluir ${L.length} conta(s) selecionada(s), total <b>${fmt(sum(L,l=>+l.valor))}</b>?${est?' O estoque dos produtos ligados será revertido.':''} Esta ação não pode ser desfeita.`,'Excluir',async()=>{
         const ch={};L.forEach(l=>{const a=stockEffect(l);if(a)ch[a.id]=(ch[a.id]||0)-a.d});
@@ -1382,6 +1383,91 @@ function compImportar(){
   f=>{f.classList.add('wide');pintar();
     $('#cp-pular').onclick=()=>proximo();
     $('#cp-arq').onchange=e=>{const fs=[...e.target.files];if(!fs.length)return;fila.length=0;fs.forEach(file=>fila.push({file,nome:file.name,n:++n}));n=0;fila.forEach((x,i)=>x.n=i+1);proximo()}})}
+// ---------- Importar boletos do DDA (print da tela ou texto colado) ----------
+// Lê linhas "BENEFICIÁRIO  dd/mm/aaaa  R$ 1.234,56" e cria contas a pagar em aberto.
+async function ddaOCR(file,status){ // amplia e passa para cinza antes do OCR: prints de tela têm letra pequena e clara
+  const img=await createImageBitmap(file),k=Math.min(3,Math.max(1.5,2400/img.width)),cv=document.createElement('canvas');
+  cv.width=Math.round(img.width*k);cv.height=Math.round(img.height*k);const g=cv.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(img,0,0,cv.width,cv.height);
+  const d=g.getImageData(0,0,cv.width,cv.height),p=d.data;
+  for(let i=0;i<p.length;i+=4){let y=.299*p[i]+.587*p[i+1]+.114*p[i+2];y=y>200?255:Math.max(0,(y-40)*1.25);p[i]=p[i+1]=p[i+2]=y}
+  g.putImageData(d,0,0);return compOCR(cv,status)}
+function ddaLer(txt){
+  const num=s=>{const m=String(s).replace(/\s/g,'').match(/(\d{1,3}(?:[.,]\d{3})*|\d+)[,.](\d{2})$/);return m?r2(parseFloat(m[1].replace(/[.,]/g,'')+'.'+m[2])):0};
+  // junta linhas quando a data ou o valor vieram na linha de baixo (texto copiado de tabela)
+  const t=String(txt).replace(/\t/g,' ').replace(/\r/g,'').replace(/\n\s*(?=(\d{2}\s*\/\s*\d{2}\s*\/\s*\d{4}|R\s?[$S5]|\d{1,3}(?:\.\d{3})*,\d{2}\s*$))/gm,' ');
+  const R=[];
+  for(const raw of t.split('\n')){const l=raw.replace(/\s+/g,' ').trim();
+    const m=l.match(/^(.*?)[\s.…|]*(\d{2})\s*\/\s*(\d{2})\s*\/\s*(\d{4})\b(.*)$/);if(!m)continue;
+    const vm=m[5].match(/(?:R\s?[$S5]\s*)?(\d{1,3}(?:[.,]\s?\d{3})*[.,]\s?\d{2})(?!\d)/);if(!vm)continue;
+    const valor=num(vm[1]);if(!(valor>0))continue;
+    let nome=m[1].replace(/[|]/g,' ').replace(/(\.{2,}|…)\s*$/,'').replace(/[^A-Za-zÀ-ÿ0-9)]+$/,'').replace(/^[^A-Za-zÀ-ÿ0-9]+/,'').trim();
+    const trunc=/(\.{2,}|…)/.test(m[1])||/\.\.$/.test(m[1].trim());
+    const dt=`${m[4]}-${m[3]}-${m[2]}`;if(isNaN(new Date(dt)))continue;
+    R.push({nome,trunc,venc:dt,valor})}
+  return R}
+// completa nome cortado ("COMETA DISTRIBUIDORA DE PECAS...") com fornecedor já usado antes
+function ddaNomeCompleto(nome){const n=semAc(nome).toLowerCase();if(n.length<6)return nome;
+  const vistos=[...new Set(S.lancs.filter(l=>l.tipo==='saida'&&l.fornecedor).map(l=>l.fornecedor))];
+  const c=vistos.filter(f=>semAc(f).toLowerCase().startsWith(n)&&f.length>nome.length);return c.length===1?c[0]:nome}
+function ddaCategoria(nome){const fw=compPalavras(nome);if(!fw.size)return '';let best=null,bs=0;
+  for(const l of S.lancs){if(l.tipo!=='saida'||!l.categoria)continue;const lw=compPalavras(l.fornecedor||l.descricao);let n=0;fw.forEach(w=>{if(lw.has(w))n++});
+    if(n>bs||(n===bs&&n&&best&&(l.data||'')>(best.data||''))){bs=n;best=l}}
+  return bs>=Math.min(2,fw.size)&&best?best.categoria:''}
+function ddaExistente(r){const fw=compPalavras(r.nome);
+  return S.lancs.find(l=>l.tipo==='saida'&&Math.abs(+l.valor-r.valor)<0.01&&l.data===r.venc&&(!fw.size||[...compPalavras((l.fornecedor||'')+' '+l.descricao)].some(w=>fw.has(w))))}
+function ddaImportar(){
+  const st={linhas:[],cat:'outras_desp',lendo:'',fontes:0};
+  const catsHtml=sel=>catsAtivas().filter(c=>c.tipo==='saida').map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.nome)}</option>`).join('');
+  const add=R=>{for(const r of R){const nome=ddaNomeCompleto(r.nome);
+      const rep=st.linhas.find(x=>x.venc===r.venc&&Math.abs(x.valor-r.valor)<0.01&&semAc(x.nome).toLowerCase().slice(0,12)===semAc(nome).toLowerCase().slice(0,12));
+      if(rep)continue; // mesmo boleto em dois prints (rolagem da tela)
+      const x={nome,venc:r.venc,valor:r.valor,cat:ddaCategoria(nome),trunc:r.trunc&&nome===r.nome};x.dup=ddaExistente(x);x.on=!x.dup;st.linhas.push(x)}
+    st.linhas.sort((a,b)=>a.venc.localeCompare(b.venc)||a.nome.localeCompare(b.nome));pintar()};
+  const pintar=()=>{const L=st.linhas,c=$('#dda-corpo');if(!c)return;const sel=L.filter(x=>x.on);
+    c.innerHTML=`${st.lendo?`<p id="dda-st" style="margin:10px 0"><b>${esc(st.lendo)}</b></p>`:''}
+    ${L.length?`<div class="summary" style="margin:12px 0 8px"><span>${L.length} boleto(s) encontrados · <b>${sel.length} marcado(s) · ${fmt(sum(sel,x=>x.valor))}</b>${L.some(x=>x.dup)?` · ${L.filter(x=>x.dup).length} já lançado(s)`:''}</span></div>
+    <div class="tw" style="max-height:52vh;overflow:auto"><table><thead><tr><th style="width:34px"><input type="checkbox" id="dda-all" ${sel.length===L.length?'checked':''} aria-label="Marcar todos"></th><th>Beneficiário</th><th style="width:150px">Vencimento</th><th class="num" style="width:130px">Valor</th><th style="width:190px">Categoria</th><th></th></tr></thead><tbody>
+    ${L.map((x,i)=>`<tr ${x.dup?'style="opacity:.6"':''}><td><input type="checkbox" data-dda="on" data-i="${i}" ${x.on?'checked':''} aria-label="Importar"></td>
+      <td><input data-dda="nome" data-i="${i}" value="${esc(x.nome)}" style="width:100%">${x.trunc?'<div class="hint">nome cortado no print: complete se quiser</div>':''}${x.dup?`<div class="hint" style="color:var(--warn)">já lançado: ${esc(x.dup.descricao)}</div>`:''}</td>
+      <td><input type="date" data-dda="venc" data-i="${i}" value="${x.venc}" style="width:100%"></td>
+      <td><input data-dda="valor" data-i="${i}" value="${String(x.valor.toFixed(2)).replace('.',',')}" inputmode="decimal" style="width:100%;text-align:right"></td>
+      <td><select data-dda="cat" data-i="${i}" style="width:100%"><option value="">Padrão</option>${catsHtml(x.cat)}</select></td>
+      <td><button type="button" class="btn sm ghost danger" data-dda-rm="${i}" aria-label="Remover">✕</button></td></tr>`).join('')}</tbody></table></div>`
+    :(st.lendo?'':`<p class="hint" style="margin:12px 0">Nenhum boleto lido ainda.</p>`)}`;
+    const b=$('#dda-ok');if(b){b.disabled=!sel.length||!!st.lendo;b.textContent=sel.length?`Lançar ${sel.length} conta(s) a pagar`:'Lançar'}
+    c.querySelectorAll('[data-dda]').forEach(el=>{const x=L[+el.dataset.i],k=el.dataset.dda;
+      el.oninput=el.onchange=()=>{if(k==='on')x.on=el.checked;else if(k==='valor')x.valor=r2(n2(String(el.value).replace(/\./g,'').replace(',','.')));else x[k]=el.value;
+        if(k==='on'||k==='valor'){const s=c.querySelector('.summary span');if(s){const sl=L.filter(y=>y.on);s.innerHTML=`${L.length} boleto(s) encontrados · <b>${sl.length} marcado(s) · ${fmt(sum(sl,y=>y.valor))}</b>`}const bb=$('#dda-ok');if(bb){const n=L.filter(y=>y.on).length;bb.disabled=!n;bb.textContent=n?`Lançar ${n} conta(s) a pagar`:'Lançar'}}}});
+    c.querySelectorAll('[data-dda-rm]').forEach(el=>el.onclick=()=>{L.splice(+el.dataset.ddaRm,1);pintar()});
+    const all=$('#dda-all');if(all)all.onchange=()=>{L.forEach(x=>x.on=all.checked);pintar()}};
+  const lerImagens=async files=>{const fs=[...files].filter(f=>/^image\//.test(f.type));if(!fs.length){toast('Envie um print (imagem PNG ou JPG).');return}
+    for(let i=0;i<fs.length;i++){st.lendo=`Lendo print ${i+1} de ${fs.length}…`;pintar();
+      try{const txt=await ddaOCR(fs[i],s=>{st.lendo=(fs.length>1?`Print ${i+1}/${fs.length}: `:'')+s;const e=$('#dda-st');if(e)e.innerHTML='<b>'+esc(st.lendo)+'</b>'});
+        const R=ddaLer(txt);st.lendo='';if(!R.length)toast('Não achei boletos nesse print. Confira se aparecem nome, vencimento e valor.');add(R)}
+      catch(e){console.error(e);st.lendo='';toast(e.message==='script'?'Sem internet para carregar o leitor. Tente de novo.':'Não consegui ler esse print.');pintar()}}};
+  openModal(`<h2>Importar boletos do DDA</h2>
+   <p class="hint" style="margin-top:-6px">Tire um print da lista do DDA no site do banco e envie aqui (ou cole com <b>Ctrl+V</b>). Também dá para selecionar a lista na página do banco, copiar e colar o texto. Confira os boletos e clique em lançar: eles entram em Contas a pagar, em aberto.</p>
+   <div class="form">
+    <div class="f w3"><label for="dda-arq">Prints do DDA</label><input id="dda-arq" type="file" multiple accept="image/*"></div>
+    <div class="f w3"><label for="dda-cat">Categoria padrão</label><select id="dda-cat">${catsHtml(st.cat)}</select></div>
+    <div class="f w6"><label for="dda-txt">Ou cole o texto da lista</label><textarea id="dda-txt" rows="2" placeholder="Cole aqui (Ctrl+V) o print ou o texto copiado da página do DDA"></textarea></div>
+   </div>
+   <div id="dda-corpo"></div>
+   <div class="mfoot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn pri" id="dda-ok" disabled>Lançar</button></div>`,
+  async()=>{const L=st.linhas.filter(x=>x.on&&x.valor>0&&x.venc);if(!L.length){toast('Marque ao menos um boleto.');return false}
+    const btn=$('#dda-ok');let n=0;
+    const ok=await guard((async()=>{for(const x of L){const nome=String(x.nome||'').trim();
+      await S.db.collection('lancamentos').doc().set({tipo:'saida',descricao:'Boleto '+(nome||'DDA'),data:x.venc,categoria:x.cat||st.cat||'outras_desp',valor:r2(x.valor),forma:'Boleto',documento:'DDA',obs:'Importado do DDA',
+        pago:false,dataPagamento:'',clienteId:'',fornecedor:nome,pecaId:'',qtd:0,criadoEm:Date.now(),origem:'dda'});n++;if(btn)btn.textContent=`Lançando ${n}/${L.length}…`}})(),`${L.length} boleto(s) lançado(s) em Contas a pagar`);
+    if(!ok&&n)toast(`${n} de ${L.length} lançados antes do erro. Importe de novo: os já lançados aparecem marcados.`);
+    return ok},
+  f=>{f.classList.add('wide');pintar();
+    $('#dda-cat').onchange=e=>st.cat=e.target.value;
+    $('#dda-arq').onchange=e=>{if(e.target.files.length)lerImagens(e.target.files);e.target.value=''};
+    f.addEventListener('paste',e=>{const it=[...(e.clipboardData&&e.clipboardData.items||[])].filter(i=>i.kind==='file'&&/^image\//.test(i.type)).map(i=>i.getAsFile());
+      if(it.length){e.preventDefault();lerImagens(it);return}
+      const tx=e.clipboardData&&e.clipboardData.getData('text');if(tx&&e.target.id==='dda-txt'){e.preventDefault();const R=ddaLer(tx);if(!R.length)toast('Não achei boletos nesse texto (nome, vencimento dd/mm/aaaa e valor).');add(R)}});
+  })}
 document.addEventListener('change',e=>{const c=e.target;if(!c.dataset||!c.dataset.ct)return;const T=c.dataset.t,f=UI.contas[T];
   if(c.dataset.ct==='one'){c.checked?f.sel.add(c.dataset.id):f.sel.delete(c.dataset.id)}
   else{const ab=contasFiltradas(T).filter(l=>!l.pago);if(c.checked)ab.forEach(l=>f.sel.add(l.id));else f.sel.clear()}
