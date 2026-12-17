@@ -497,7 +497,9 @@ export async function onRequest({ request, env, params }) {
         }
         if (!sets.length) return fail(400, 'Nada para alterar.');
         sets.push('updated_at = ?'); vals.push(Date.now());
-        const sql = `UPDATE users SET ${sets.map((s, i) => s.replace('?', '?' + (i + 1))).join(', ')} WHERE email = ?${sets.length + 1}`;
+        // numera só os "?" de verdade: "must_change = 1" não tem parâmetro e antes desalinhava a numeração (erro 500 ao redefinir senha)
+        let k = 0;
+        const sql = `UPDATE users SET ${sets.map(s => s.replace('?', () => '?' + (++k))).join(', ')} WHERE email = ?${k + 1}`;
         const stmts = [db.prepare(sql).bind(...vals, email)];
         if (kill.length) stmts.push(db.prepare(`DELETE FROM sessions WHERE email = ?1`).bind(email));
         await db.batch(stmts);
